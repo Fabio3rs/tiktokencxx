@@ -19,30 +19,34 @@ def documents(source):
         yield block
 
 
-def run(args, name):
+def write_reference(path, name, reference):
     enc = tiktoken.get_encoding(name)
     enc.encode_ordinary("warmup")
     elapsed = size = tokens = count = 0
+    with path.open("rb") as source, reference.open("wb") as out:
+        for block in documents(source):
+            text = block.decode("utf-8")
+            start = time.perf_counter_ns()
+            ids = enc.encode_ordinary(text)
+            elapsed += time.perf_counter_ns() - start
+            out.write(struct.pack("=QQ", len(block), len(ids)))
+            array.array("I", ids).tofile(out)
+            size += len(block)
+            tokens += len(ids)
+            count += 1
+            del ids
+    if not size or size != path.stat().st_size:
+        raise ValueError("Invalid corpus size")
+    seconds = elapsed * 1e-9
+    print(f"{name} tiktoken {tiktoken.__version__}: {size} bytes, {count} documents, "
+          f"{tokens} tokens, {seconds:.3f} s, {size / seconds / 1e6:.3f} MB/s, "
+          f"{tokens / seconds:.0f} tokens/s", flush=True)
+
+
+def run(args, name):
     with tempfile.TemporaryDirectory(dir=args.temp) as tmp:
         reference = Path(tmp) / "reference.bin"
-        with args.text.open("rb") as source, reference.open("wb") as out:
-            for block in documents(source):
-                text = block.decode("utf-8")
-                start = time.perf_counter_ns()
-                ids = enc.encode_ordinary(text)
-                elapsed += time.perf_counter_ns() - start
-                out.write(struct.pack("=QQ", len(block), len(ids)))
-                array.array("I", ids).tofile(out)
-                size += len(block)
-                tokens += len(ids)
-                count += 1
-                del ids
-        if not size or size != args.text.stat().st_size:
-            raise ValueError("Invalid corpus size")
-        seconds = elapsed * 1e-9
-        print(f"{name} tiktoken {tiktoken.__version__}: {size} bytes, {count} documents, "
-              f"{tokens} tokens, {seconds:.3f} s, {size / seconds / 1e6:.3f} MB/s, "
-              f"{tokens / seconds:.0f} tokens/s", flush=True)
+        write_reference(args.text, name, reference)
         subprocess.run([args.binary, name, args.vocab, args.text, reference], check=True)
 
 

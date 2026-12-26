@@ -128,3 +128,94 @@ verificação de SHA-256, a montagem dos índices e a compilação do padrão.
 | gpt2 | 6,82 ms | 4,48 ms |
 | cl100k_base | 13,26 ms | 9,13 ms |
 | o200k_base | 25,90 ms | 15,24 ms |
+
+## Perfil de CPU e otimização guiada por perfil
+
+O [roteiro de profiling](profile.sh) usa Clang, llvm-profdata e llvm-cov da mesma
+versão, CMake, Ninja, Python com tiktoken 0.14.0 e, opcionalmente, perf no Linux.
+Na raiz do projeto, com o cache do Python e os originais em `build/vocab`:
+
+```sh
+PERF_BIN=/usr/lib/linux-tools/6.14.0-37-generic/perf \
+  CPU=3 PYTHON=python3.11 bash benchmarks/profile.sh
+```
+
+Ajuste `CPU` para uma CPU lógica disponível ou omita a variável para dispensar
+a afinidade. Use `USE_PERF=0` se os contadores não estiverem disponíveis.
+`CXX`, `LLVM_PROFDATA` e `LLVM_COV` permitem selecionar outras instalações.
+O roteiro grava os resultados em `OUT` (padrão `build/profiling`) e os dados em
+`DATA` (padrão `$OUT/data`). Reserve cerca de 600 MB. Use `REUSE_DATA=1` apenas
+para repetir com os mesmos arquivos de referência já gerados.
+Os arquivos `.stat` e `.cache` guardam contadores de hardware, `.report` guarda
+amostras de ciclos, `.cov` contém contagens de execução e `timing.log` guarda
+as rodadas de tempo. Em caso de erro do perf, consulte `<encoding>.perf.log`.
+
+### Método
+
+O [gerador](profile_data.py) preserva os blocos do benchmark, numerados a partir
+de zero. O treino do PGO usa os 20 blocos com índice módulo 50 igual a 1
+(20.004.503 bytes). A medição usa os 100 blocos com índice múltiplo de 10
+(100.020.764 bytes), incluindo o bloco 900 com a sequência longa de espaços.
+Os conjuntos são disjuntos. Cada execução verifica a sequência completa de IDs.
+
+A instrumentação do LLVM conta execuções. Apenas os perfis de treino dos três
+encodings alimentam o PGO. O linker estático omite a unidade de decodificação
+neste benchmark, por isso o build PGO permite o aviso de perfil ausente para
+essa unidade. As medições de vazão usam binários sem instrumentação.
+O perf recebe comandos por FIFOs com confirmação, com os eventos inicialmente
+desativados. Os intervalos incluem a chamada a `encode_ordinary` e o pequeno
+custo dos marcadores. Ficam de fora a abertura do vocabulário, a leitura dos
+documentos e a verificação dos IDs.
+
+### Resultados no Ryzen 9 5900X
+
+Clang 23.1.2, Release, CPU lógica 3, PCRE2 JIT e scanner ASCII ligados.
+Os contadores foram coletados via NativeLab com perf 6.14.11, em espaço de
+usuário. Os eventos de cache foram medidos em uma passagem separada para evitar
+multiplexação. As taxas de cache são dos eventos genéricos do perf e não
+identificam uma camada específica da hierarquia.
+
+| Encoding | Ciclos/byte | Instruções/ciclo | Desvios mal previstos | Falhas de cache / referências |
+|---|---:|---:|---:|---:|
+| gpt2 | 68,2 | 2,50 | 2,37% | 18,21% |
+| cl100k_base | 69,5 | 2,42 | 2,51% | 20,29% |
+| o200k_base | 80,6 | 2,33 | 2,25% | 19,03% |
+
+Amostragem com `cycles:u` a 3.997 Hz, de 5.990 a 7.165 amostras por encoding,
+sem perdas reportadas. Percentuais exclusivos agrupados por símbolo. O grupo
+de consultas soma `Index::lookup`, `std::_Hash_bytes` e `memcmp`. Esses símbolos
+também podem atender outros chamadores. A atribuição a funções inline depende
+das decisões do compilador.
+
+| Encoding | BPE curto | Consultas, hash e comparação | Scanner ASCII | PCRE2 e código JIT |
+|---|---:|---:|---:|---:|
+| gpt2 | 22,9% | 36,8% | 6,9% | 27,2% |
+| cl100k_base | 25,5% | 37,2% | 5,6% | 26,6% |
+| o200k_base | 23,9% | 36,9% | 5,3% | 28,5% |
+
+No CL100K, o LLVM contou 23.302.925 fragmentos, incluindo o aquecimento.
+20.411.924 eram tokens inteiros, 2.890.946 usaram o BPE curto e apenas
+55 usaram a fila de prioridade. A atualização dos pares vizinhos no caminho
+curto gerou 19.159.945 consultas e a emissão final gerou outras 7.029.387.
+
+### Comparação de variantes
+
+Medianas de cinco rodadas em MB/s, uma thread, alternando a ordem das
+variantes. As três conferiram 85.944.029 IDs por rodada no conjunto de teste.
+São medições da amostra de 100 MB, distintas da passagem de 1 GB acima.
+
+| Encoding | Release | PGO | Protótipo de chaves curtas sem PGO |
+|---|---:|---:|---:|
+| gpt2 | 66,80 | 71,91 | 79,10 |
+| cl100k_base | 64,15 | 68,78 | 81,15 |
+| o200k_base | 59,89 | 62,74 | 71,90 |
+
+O roteiro reproduz Release e PGO. A terceira coluna de vazão é de um experimento
+local separado. O protótipo compara o comprimento e até oito bytes diretamente
+na entrada da tabela hash. Para 3 bytes usa os três valores. Para 4 a 8 bytes
+combina os primeiros e os últimos quatro bytes. Para comprimentos maiores
+conserva a comparação completa. No CL100K, as instruções executadas caíram de
+16,80 para 14,56 bilhões. O experimento também passou na comparação dos sete
+encodings com os dois formatos de vocabulário. A biblioteca padrão permanece
+inalterada. Antes de incorporar a variante, validar o corpus completo, ranks
+esparsos, limites de comprimento, sanitizadores e portabilidade.

@@ -3,9 +3,47 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+
+namespace {
+// perf stat/record --delay=-1 --control=fifo:<path>,<path>.ack
+class PerfRegion {
+    std::ofstream control;
+    std::ifstream ack;
+
+public:
+    explicit PerfRegion(const char* path) {
+        if (path) {
+            if (!std::filesystem::is_fifo(path) || !std::filesystem::is_fifo(std::string(path) + ".ack")) {
+                throw std::runtime_error("Expected perf control and acknowledgement FIFOs");
+            }
+            control.exceptions(std::ios::badbit | std::ios::failbit);
+            ack.exceptions(std::ios::badbit | std::ios::failbit);
+            control.open(path);
+            ack.open(std::string(path) + ".ack");
+        }
+    }
+
+    void send(const char* command) {
+        if (control.is_open()) {
+            control << command << '\n' << std::flush;
+            std::string reply;
+            // Some perf versions include a trailing NUL after the acknowledgement.
+            while (ack.peek() == 0) {
+                ack.get();
+            }
+            std::getline(ack, reply);
+            if (reply != "ack") {
+                throw std::runtime_error("Unexpected perf acknowledgement");
+            }
+        }
+    }
+};
+}
 
 int main(int argc, char** argv) {
     if (argc != 5) {
@@ -13,6 +51,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
+        PerfRegion perf(std::getenv("TIKTOKENCXX_PERF_FIFO"));
         std::array<char*, 5> args{};
         std::copy_n(argv, args.size(), args.begin());
         using Clock = std::chrono::steady_clock;
@@ -32,9 +71,11 @@ int main(int argc, char** argv) {
             reference.read(reinterpret_cast<char*>(header.data()), sizeof(header));
             std::string text(header[0], '\0');
             input.read(text.data(), static_cast<std::streamsize>(text.size()));
+            perf.send("enable");
             const auto start = Clock::now();
             const auto ids = enc.encode_ordinary(text);
             elapsed += Clock::now() - start;
+            perf.send("disable");
 
             std::vector<tiktokencxx::Rank> expected(header[1]);
             reference.read(reinterpret_cast<char*>(expected.data()),
