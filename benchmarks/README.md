@@ -216,6 +216,79 @@ na entrada da tabela hash. Para 3 bytes usa os três valores. Para 4 a 8 bytes
 combina os primeiros e os últimos quatro bytes. Para comprimentos maiores
 conserva a comparação completa. No CL100K, as instruções executadas caíram de
 16,80 para 14,56 bilhões. O experimento também passou na comparação dos sete
-encodings com os dois formatos de vocabulário. A biblioteca padrão permanece
-inalterada. Antes de incorporar a variante, validar o corpus completo, ranks
-esparsos, limites de comprimento, sanitizadores e portabilidade.
+encodings com os dois formatos de vocabulário. Esse experimento antecedeu a integração das chaves compactas descrita a seguir.
+
+## Segunda rodada de otimizações
+
+A referência desta rodada é a revisão `1b888cf`. Na amostra disjunta de
+100.020.764 bytes, com Clang 23.1.2 em Release, uma thread fixa na CPU 3
+e PGO desligado, foram comparadas as etapas cumulativas abaixo. Valores em
+MB/s, mediana de três passagens. O scanner foi medido em uma segunda série,
+com nova medição da versão imediatamente anterior como controle.
+
+| Etapa | GPT-2 | CL100K | O200K |
+|---|---:|---:|---:|
+| Referência | 63,71 | 63,51 | 58,97 |
+| Chaves de 3 a 8 bytes na própria tabela | 73,03 | 75,88 | 68,26 |
+| Reuso do rank de cada merge curto | 77,20 | 78,90 | 71,77 |
+| Controle antes de ampliar o scanner | 78,23 | 78,77 | 71,18 |
+| Pontuação, espaços e quebras de linha ASCII | 110,37 | 105,52 | 99,63 |
+
+O [teste do scanner](../tests/ascii.cpp) combina quatro elementos de um
+alfabeto de 18 entradas, incluindo vazio, NUL, espaços, pontuação e Unicode.
+Para cada prefixo que o scanner aceita, compara o limite em bytes diretamente
+com o PCRE2 nas três famílias. O caminho curto do BPE evita consultar outra
+vez o rank das partes já combinadas e para ao restarem duas partes, pois a
+consulta do fragmento inteiro já falhou.
+
+### LLVM e perf
+
+O roteiro de profiling foi executado pelo NativeLab com a mesma divisão de
+treino e teste. Cada variante verificou os 85.944.029 IDs por rodada.
+Medianas de cinco rodadas, em MB/s. O PGO permanece opcional.
+
+| Encoding | Release | PGO | Ciclos/byte em Release antes → depois |
+|---|---:|---:|---:|
+| gpt2 | 109,10 | 120,79 | 68,2 → 40,3 |
+| cl100k_base | 102,68 | 116,12 | 69,5 → 42,4 |
+| o200k_base | 97,67 | 109,02 | 80,6 → 44,9 |
+
+No CL100K, o número de chamadas ao PCRE2 passou de 9,04 milhões para cerca
+de 1,75 milhão. As falhas de cache caíram de 29,68 para 20,13 milhões, embora
+sua proporção tenha subido porque houve menos referências. A busca da posição
+na tabela hash passou a representar 36,8% das amostras de ciclos.
+
+### Experimento separado com índice persistido
+
+Um protótipo armazenou uma posição de 32 bits por rank no binário, usando
+um hash determinístico para construir os mesmos endereços antes da carga.
+Comparação de abertura no Clang 23, mediana de 15 processos por formato
+com cache aquecido, alternando a ordem na CPU 3.
+
+| Encoding | TKCXBIN1 | Com posições | Aumento do arquivo |
+|---|---:|---:|---:|
+| gpt2 | 4,82 ms | 4,43 ms | 25,6% |
+| cl100k_base | 8,96 ms | 8,00 ms | 30,7% |
+| o200k_base | 16,05 ms | 14,09 ms | 32,5% |
+
+O ganho ficou abaixo de 2 ms por abertura. Mantivemos o formato TKCXBIN1
+e a construção do índice em memória para preservar compatibilidade e evitar
+o custo de distribuição adicional.
+
+### Verificação final no enwik9 completo
+
+Uma passagem por variante sobre 1.000.000.000 de bytes, com os três encodings
+em paralelo, cada um em uma única thread nas CPUs 3, 7 e 10, respectivamente.
+A referência anterior foi medida novamente na mesma sessão. Todas as variantes
+conferiram os 856.324.017 IDs com tiktoken 0.14.0, inclusive o protótipo de
+índice persistido e o formato TKCXBIN1. A tabela mostra a vazão em MB/s com os arquivos originais.
+
+| Encoding | Clang 23 anterior | Clang 23 atual | GCC 14.2 atual | Clang 23 com PGO |
+|---|---:|---:|---:|---:|
+| gpt2 | 63,10 | 103,70 | 103,88 | 115,70 |
+| cl100k_base | 60,88 | 100,64 | 101,08 | 109,24 |
+| o200k_base | 55,75 | 95,16 | 98,39 | 101,70 |
+
+Os 20 MB de treino do PGO fazem parte do arquivo completo. Use a comparação
+de cinco rodadas na amostra disjunta para estimar o ganho de PGO em dados
+fora do treino. A compilação padrão usa as três otimizações sem exigir PGO.

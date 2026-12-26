@@ -1,5 +1,6 @@
 #include <tiktokencxx/tiktokencxx.hpp>
 #include "ascii.hpp"
+#include "patterns.hpp"
 
 #include <pcre2.h>
 
@@ -10,20 +11,6 @@
 
 namespace tiktokencxx {
 namespace {
-// tiktoken 0.14.0, tiktoken_ext/openai_public.py
-constexpr std::string_view r50k =
-    R"('(?:[sdmt]|ll|ve|re)| ?\p{L}++| ?\p{N}++| ?[^\s\p{L}\p{N}]++|\s++$|\s+(?!\S)|\s)";
-constexpr std::string_view cl100k =
-    R"('(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s)";
-constexpr std::string_view o200k =
-    R"([^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|)"
-    R"([^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|)"
-    R"(\p{N}{1,3}|)"
-    R"( ?[^\s\p{L}\p{N}]+[\r\n/]*|)"
-    R"(\s*[\r\n]+|)"
-    R"(\s+(?!\S)|)"
-    R"(\s+)";
-
 using Pattern = std::unique_ptr<pcre2_code, decltype(&pcre2_code_free)>;
 using Match = std::unique_ptr<pcre2_match_data, decltype(&pcre2_match_data_free)>;
 
@@ -69,7 +56,7 @@ Encoding get_encoding(std::string_view name, const std::filesystem::path& source
     Ranks specials;
     if (name == "gpt2" || name == "r50k_base" || name == "p50k_base" || name == "p50k_edit") {
         vocab = name.starts_with("p50k") ? "p50k_base" : "r50k_base";
-        pattern = r50k;
+        pattern = detail::r50k;
         specials = {{"<|endoftext|>", 50256}};
         if (name == "p50k_edit") {
             specials.emplace("<|fim_prefix|>", 50281);
@@ -77,13 +64,13 @@ Encoding get_encoding(std::string_view name, const std::filesystem::path& source
             specials.emplace("<|fim_suffix|>", 50283);
         }
     } else if (name == "cl100k_base") {
-        pattern = cl100k;
+        pattern = detail::cl100k;
         specials = {{"<|endoftext|>", 100257}, {"<|fim_prefix|>", 100258},
                     {"<|fim_middle|>", 100259}, {"<|fim_suffix|>", 100260},
                     {"<|endofprompt|>", 100276}};
     } else if (name == "o200k_base" || name == "o200k_harmony") {
         vocab = "o200k_base";
-        pattern = o200k;
+        pattern = detail::o200k;
         specials = name == "o200k_harmony" ? harmony_tokens()
                                           : Ranks{{"<|endoftext|>", 199999}, {"<|endofprompt|>", 200018}};
     } else {
@@ -100,8 +87,8 @@ Encoding get_encoding(std::string_view name, const std::filesystem::path& source
             throw std::invalid_argument("Special token ID collision");
         }
     }
-    const auto family = pattern == r50k ? detail::Family::gpt :
-                        pattern == cl100k ? detail::Family::cl : detail::Family::o;
+    const auto family = pattern == detail::r50k ? detail::Family::gpt :
+                        pattern == detail::cl100k ? detail::Family::cl : detail::Family::o;
     encoding.rules_ = std::make_shared<Encoding::Rules>(family, compile(pattern), std::move(specials));
     return encoding;
 }

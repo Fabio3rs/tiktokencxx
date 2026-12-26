@@ -30,8 +30,12 @@ Rank checked(Score rank) {
 
 struct Encoding::Index {
     struct Slot {
-        std::string_view bytes;
+        union {
+            std::uint64_t value = 0;
+            const char* data;
+        };
         Rank rank{};
+        std::uint32_t size{};
     };
 
     // The owned keys outlive every view in the table, including on Encoding copies.
@@ -82,15 +86,57 @@ struct Encoding::Index {
             single[static_cast<unsigned char>(bytes.front())] = rank;
         } else if (bytes.size() == 2) {
             pairs[pair_key(bytes)] = rank;
-        } else {
-            slots[position(bytes)] = {bytes, rank};
+        } else if (bytes.size() <= std::numeric_limits<std::uint32_t>::max()) {
+            auto& slot = slots[position(bytes)];
+            slot.size = static_cast<std::uint32_t>(bytes.size());
+            slot.rank = rank;
+            if (bytes.size() <= 8) {
+                slot.value = pack(bytes);
+            } else {
+                slot.data = bytes.data();
+            }
         }
+    }
+
+    // The first and last four bytes cover a 4..8-byte key completely.
+    // The length is checked separately, including for keys containing NUL.
+    static std::uint64_t pack(std::string_view key) {
+        if (key.size() == 3) {
+            return pair_key(key) | (std::uint64_t{static_cast<unsigned char>(key[2])} << 16);
+        }
+        std::array<char, 4> first{}, last{};
+        std::copy_n(key.begin(), 4, first.begin());
+        std::copy_n(key.substr(key.size() - 4).begin(), 4, last.begin());
+        return std::bit_cast<std::uint32_t>(first) |
+               (std::uint64_t{std::bit_cast<std::uint32_t>(last)} << 32);
+    }
+
+    static std::uint32_t bucket(std::uint64_t value, std::size_t length) {
+        // High half of a wrapping 64-bit multiplicative hash.
+        const auto mixed = value ^ (std::uint64_t{length} << 15);
+        constexpr std::uint64_t multiplier = 0x9e3779b97f4a7c15ULL;
+        std::uint64_t product{};
+#if defined(__GNUC__) || defined(__clang__)
+        static_cast<void>(__builtin_mul_overflow(mixed, multiplier, &product));
+#else
+        product = mixed * multiplier;
+#endif
+        return static_cast<std::uint32_t>(product >> 32);
     }
 
     std::size_t position(std::string_view key) const {
         const auto mask = slots.size() - 1;
+        if (key.size() <= 8) {
+            const auto value = pack(key);
+            auto i = bucket(value, key.size()) & mask;
+            while (slots[i].size != 0 && (slots[i].size != key.size() || slots[i].value != value)) {
+                i = (i + 1) & mask;
+            }
+            return i;
+        }
         auto i = std::hash<std::string_view>{}(key) & mask;
-        while (!slots[i].bytes.empty() && slots[i].bytes != key) {
+        while (slots[i].size != 0 && (slots[i].size != key.size() ||
+               std::string_view(slots[i].data, slots[i].size) != key)) {
             i = (i + 1) & mask;
         }
         return i;
@@ -106,23 +152,31 @@ struct Encoding::Index {
         if (key.size() > max_length) {
             return missing;
         }
+        // Custom vocabularies may have keys too large for the compact length field.
+        if (key.size() > std::numeric_limits<std::uint32_t>::max()) {
+            const auto found = storage.find(key);
+            return found == storage.end() ? missing : found->second;
+        }
         const auto& slot = slots[position(key)];
-        return slot.bytes.empty() ? missing : slot.rank;
+        return slot.size == 0 ? missing : slot.rank;
     }
 
     void small(std::string_view text, Output out) const {
         struct Part {
-            std::size_t start;
+            std::uint32_t start;
+            Rank merged;
             Score next_pair;
         };
         std::array<Part, short_limit + 1> parts;
-        auto n = text.size();
-        for (std::size_t i = 0; i + 1 < n; ++i) {
-            parts[i] = {i, pairs[pair_key(text.substr(i, 2))]};
+        auto n = static_cast<std::uint32_t>(text.size());
+        for (std::uint32_t i = 0; i + 1 < n; ++i) {
+            parts[i] = {i, 0, pairs[pair_key(text.substr(i, 2))]};
         }
-        parts[n - 1] = {n - 1, missing};
-        parts[n] = {n, missing};
-        while (n > 1) {
+        parts[n - 1] = {n - 1, 0, missing};
+        parts[n] = {n, 0, missing};
+        // The whole piece already missed the initial lookup. With two
+        // remaining parts their union cannot be a candidate.
+        while (n > 2) {
             std::size_t best = 0;
             for (std::size_t i = 1; i + 1 < n; ++i) {
                 if (parts[i].next_pair < parts[best].next_pair) {
@@ -132,17 +186,22 @@ struct Encoding::Index {
             if (parts[best].next_pair == missing) {
                 break;
             }
+            parts[best].merged = static_cast<Rank>(parts[best].next_pair);
             for (auto i = best + 1; i < n; ++i) {
                 parts[i] = parts[i + 1];
             }
-            --n;
+            if (--n == 2) {
+                break;
+            }
             // Only the two edges adjacent to the merged part changed.
             for (auto i = best ? best - 1 : 0; i <= best && i + 1 < n; ++i) {
                 parts[i].next_pair = lookup(text.substr(parts[i].start, parts[i + 2].start - parts[i].start));
             }
         }
         for (std::size_t i = 0; i < n; ++i) {
-            *out++ = checked(lookup(text.substr(parts[i].start, parts[i + 1].start - parts[i].start)));
+            const auto start = parts[i].start;
+            *out++ = parts[i + 1].start == start + 1
+                ? checked(single[static_cast<unsigned char>(text[start])]) : parts[i].merged;
         }
     }
 

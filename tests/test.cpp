@@ -85,3 +85,20 @@ TEST(EncodingTest, LongRepetitionsAndMissingSingleBytes) {
     EXPECT_EQ(encoding.encode_single_piece(std::string(51648, 'a')), Tokens(6456, 2));
     EXPECT_THROW(static_cast<void>(encoding.encode_single_piece(std::string(129, 'a'))), std::out_of_range);
 }
+
+TEST(EncodingTest, PackedKeysKeepLengthEmbeddedZerosAndFullRanks) {
+    const auto max = std::numeric_limits<tiktokencxx::Rank>::max();
+    tiktokencxx::Ranks ranks{{std::string(1, 0), 55}, {"x", 0}, {"xy", max}, {"y", 1}};
+    for (unsigned length = 3; length <= 12; ++length) {
+        ranks.emplace(std::string(length, '\0'), length);
+        ranks.emplace(std::string(length, '\xff'), length + 20);
+    }
+    ranks.emplace("abcd1efgh", 99);
+    ranks.emplace("abcd2efgh", 100);
+    const Encoding encoding(ranks);
+    for (const auto& [text, rank] : ranks) {
+        EXPECT_EQ(encoding.encode_single_piece(text), Tokens{rank});
+    }
+    EXPECT_EQ(encoding.encode_single_piece("xyx"), (Tokens{max, 0}));
+    EXPECT_EQ(encoding.encode_single_piece(std::string(33, '\0')), reference::encode(ranks, std::string(33, '\0')));
+}

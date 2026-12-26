@@ -66,11 +66,13 @@ com `-DTIKTOKENCXX_BUILD_MODULE=ON` e requer compilador e gerador compatíveis.
 
 ## Desempenho
 
-A biblioteca consulta diretamente tokens de um e dois bytes e usa uma tabela
-hash com comparação dos bytes para os maiores. O BPE mantém as prioridades
-dos pares vizinhos e usa uma fila de prioridade em fragmentos acima de 64 bytes.
-O scanner ASCII cobre palavras e números com limites inequívocos. O PCRE2
-processa o primeiro fragmento, valida o UTF-8 e trata os demais casos.
+A biblioteca consulta diretamente tokens de um e dois bytes. Na tabela hash,
+as chaves de três a oito bytes são comparadas como um inteiro de 64 bits
+mais o comprimento. Para chaves maiores, compara os bytes completos.
+O BPE reaproveita o rank dos merges em fragmentos de até 64 bytes e usa
+uma fila de prioridade nos maiores. O scanner ASCII cobre palavras, números,
+pontuação e espaços com limites inequívocos. O PCRE2 processa o primeiro
+fragmento, valida o UTF-8 e resolve os casos ambíguos e Unicode.
 Desative essas duas otimizações de segmentação com
 `-DTIKTOKENCXX_ASCII=OFF -DTIKTOKENCXX_PCRE2_JIT=OFF`.
 Diferenças de versão Unicode ainda podem afetar a segmentação.
