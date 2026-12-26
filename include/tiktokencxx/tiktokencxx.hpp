@@ -42,7 +42,11 @@ public:
 private:
     struct Rules;
     std::shared_ptr<const Rules> rules_;
-    Ranks encoder_;
+    Encoding(std::string_view vocabulary, const std::filesystem::path& source);
+    [[nodiscard]] bool has_ordinary(Rank id) const;
+    struct Index;
+    std::shared_ptr<const Index> index_;
+    void append_piece(std::string_view piece, std::back_insert_iterator<std::vector<Rank>> output) const;
     std::map<Rank, std::string> decoder_;
     void append_ordinary(std::string_view text, std::back_insert_iterator<std::vector<Rank>> output) const;
     friend Encoding get_encoding(std::string_view, const std::filesystem::path&);

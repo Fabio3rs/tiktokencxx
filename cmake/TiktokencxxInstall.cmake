@@ -50,3 +50,4 @@ install(FILES
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/tiktokencxx.pc" DESTINATION "${pc_dir}")
 install(FILES README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES docs/plano-tokenizacao.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
+install(FILES benchmarks/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/benchmarks")

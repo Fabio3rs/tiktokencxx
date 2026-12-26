@@ -1,3 +1,6 @@
+#include "reference.hpp"
+#include <limits>
+#include <random>
 #include <tiktokencxx/tiktokencxx.hpp>
 #include <gtest/gtest.h>
 
@@ -59,3 +62,26 @@ TEST(EncodingTest, Cl100kOriginalVocabulary) {
     EXPECT_THROW(static_cast<void>(encoding.encode("<|endoftext|>", policy)), std::invalid_argument);
 }
 #endif
+
+TEST(EncodingTest, MatchesExhaustiveMergesAcrossThreshold) {
+    const tiktokencxx::Ranks ranks{{"a", 50}, {"b", 51}, {"c", 52}, {"aa", 3}, {"ab", 2},
+        {"bc", 4}, {"ac", 1}, {"aaa", 13}, {"aaaa", 9}, {"abc", 0}, {"abb", 8},
+        {"aba", 7}, {"abab", 6}, {"ababab", 10}, {"ca", std::numeric_limits<tiktokencxx::Rank>::max()}};
+    const Encoding encoding(ranks);
+    std::minstd_rand rng(29);
+    for (const auto length : {1U, 2U, 3U, 15U, 63U, 64U, 65U, 66U, 127U, 256U}) {
+        std::string input(length, 'a');
+        for (int round = 0; round < 25; ++round) {
+            EXPECT_EQ(encoding.encode_single_piece(input), reference::encode(ranks, input));
+            for (auto& c : input) {
+                c = static_cast<char>('a' + rng() % 3);
+            }
+        }
+    }
+}
+
+TEST(EncodingTest, LongRepetitionsAndMissingSingleBytes) {
+    const Encoding encoding({{"aa", 0}, {"aaaa", 1}, {"aaaaaaaa", 2}});
+    EXPECT_EQ(encoding.encode_single_piece(std::string(51648, 'a')), Tokens(6456, 2));
+    EXPECT_THROW(static_cast<void>(encoding.encode_single_piece(std::string(129, 'a'))), std::out_of_range);
+}

@@ -3,6 +3,7 @@
 #include <openssl/evp.h>
 #include <openssl/sha.h>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdlib>
@@ -17,6 +18,7 @@ struct Vocab {
     std::string_view name;
     std::string_view key;
     std::string_view sha256;
+    std::string_view packed_sha256;
 };
 
 constexpr Vocab vocabularies[] = {
@@ -29,7 +31,9 @@ fs::path locate(const Vocab& vocab, const fs::path& source) {
         if (!fs::is_directory(source)) {
             return source;
         }
-        return fs::exists(source / filename) ? source / filename : source / vocab.key;
+        const auto packed = source / (filename + "bin");
+        const auto original = source / filename;
+        return fs::exists(packed) ? packed : fs::exists(original) ? original : source / vocab.key;
     }
     const auto* cache = std::getenv("TIKTOKEN_CACHE_DIR");
     if (!cache) {
@@ -41,7 +45,9 @@ fs::path locate(const Vocab& vocab, const fs::path& source) {
             return dir / vocab.key;
         }
     }
-    return fs::path(TIKTOKENCXX_INSTALL_VOCABS) / filename;
+    const fs::path dir(TIKTOKENCXX_INSTALL_VOCABS);
+    const auto packed = dir / (filename + "bin");
+    return fs::exists(packed) ? packed : dir / filename;
 }
 
 std::string sha256(std::string_view bytes) {
@@ -73,9 +79,46 @@ std::string decode_base64(std::string_view field) {
     bytes.resize(static_cast<std::size_t>(count) - field.ends_with('=') - field.ends_with("=="));
     return bytes;
 }
+
+// The complete packed file is authenticated against a pinned digest before
+// parsing any sizes. Read little-endian words without alignment assumptions.
+std::uint32_t read_word(std::string_view& data) {
+    if (data.size() < 4) {
+        throw std::invalid_argument("Truncated packed vocabulary");
+    }
+    std::uint32_t value = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        value |= static_cast<std::uint32_t>(static_cast<unsigned char>(data[i])) << (i * 8);
+    }
+    data.remove_prefix(4);
+    return value;
 }
 
-Ranks load_vocabulary(std::string_view name, const fs::path& source) {
+Vocabulary unpack(std::string_view data) {
+    if (data.size() < 44 || !data.starts_with("TKCXBIN1")) {
+        throw std::invalid_argument("Invalid packed vocabulary header");
+    }
+    data.remove_prefix(8);
+    const auto count = read_word(data);
+    data.remove_prefix(32); // SHA-256 of the original .tiktoken
+    Vocabulary result;
+    result.offsets.resize(static_cast<std::size_t>(count) + 1);
+    for (auto& offset : result.offsets) {
+        offset = read_word(data);
+    }
+    result.direct.resize(256 + 65536);
+    for (auto& id : result.direct) {
+        id = read_word(data);
+    }
+    if (result.offsets.back() != data.size() || !std::is_sorted(result.offsets.begin(), result.offsets.end())) {
+        throw std::invalid_argument("Invalid packed vocabulary offsets");
+    }
+    result.pool = data;
+    return result;
+}
+}
+
+Vocabulary load_vocabulary(std::string_view name, const fs::path& source) {
     for (const auto& vocab : vocabularies) {
         if (vocab.name != name) {
             continue;
@@ -87,11 +130,15 @@ Ranks load_vocabulary(std::string_view name, const fs::path& source) {
         }
         std::ostringstream buffer;
         buffer << file.rdbuf();
-        if (sha256(buffer.view()) != vocab.sha256) {
+        const bool packed = path.extension() == ".tiktokenbin";
+        if (sha256(buffer.view()) != (packed ? vocab.packed_sha256 : vocab.sha256)) {
             throw std::invalid_argument("Unexpected SHA-256 for " + path.string());
         }
+        if (packed) {
+            return unpack(buffer.view());
+        }
         std::istringstream lines(std::move(buffer).str());
-        Ranks ranks;
+        Vocabulary result;
         std::string line;
         while (std::getline(lines, line)) {
             if (line.empty()) {
@@ -104,17 +151,15 @@ Ranks load_vocabulary(std::string_view name, const fs::path& source) {
             const auto number = std::string_view(line).substr(sep + 1);
             Rank rank{};
             const auto [end, error] = std::from_chars(number.begin(), number.end(), rank);
-            if (error != std::errc{} || end != number.end() ||
-                !ranks.emplace(decode_base64(std::string_view(line).substr(0, sep)), rank).second) {
-                throw std::invalid_argument("Invalid rank or duplicate token");
+            // All four verified originals are ordered by rank, with gaps in p50k.
+            if (error != std::errc{} || end != number.end() || rank < result.offsets.size()) {
+                throw std::invalid_argument("Invalid token rank");
             }
+            result.offsets.resize(static_cast<std::size_t>(rank) + 1, static_cast<Rank>(result.pool.size()));
+            result.pool += decode_base64(std::string_view(line).substr(0, sep));
         }
-        for (int i = 0; i < 256; ++i) {
-            if (!ranks.contains(std::string(1, static_cast<char>(i)))) {
-                throw std::invalid_argument("Missing byte in vocabulary");
-            }
-        }
-        return ranks;
+        result.offsets.push_back(static_cast<Rank>(result.pool.size()));
+        return result;
     }
     throw std::invalid_argument("Unknown vocabulary " + std::string(name));
 }

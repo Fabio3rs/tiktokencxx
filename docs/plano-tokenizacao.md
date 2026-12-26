@@ -2,7 +2,7 @@
 
 **Decisão de implementação.** Primeiro, reproduzir os resultados do `tiktoken` com PCRE2 de 8 bits, os vocabulários originais e um BPE simples. Só iniciar as otimizações depois que a implementação C++ completa passar pelos testes de equivalência. Manter essa primeira implementação disponível para comparar cada mudança.
 
-A [API C++](../include/tiktokencxx/tiktokencxx.hpp) já oferece os sete encodings. O [carregador](../src/vocabulary.cpp) valida os arquivos originais, o [pré-tokenizador](../src/encoding.cpp) usa PCRE2 sem JIT e o [núcleo](../src/lib.cpp) executa o BPE simples. A [comparação com Python](../tests/compare.py) usa tiktoken 0.14.0. Os arquivos GPT-2 convertidos pela referência produziram os mesmos 50.256 ranks de `r50k_base`. No Harmony, os dois nomes do ID 200018 são aceitos e a decodificação usa `<|endofprompt|>`, como na referência testada. As otimizações abaixo continuam planejadas.
+A [API C++](../include/tiktokencxx/tiktokencxx.hpp) já oferece os sete encodings. O [carregador](../src/vocabulary.cpp) valida os originais e os arquivos binários. O [pré-tokenizador](../src/encoding.cpp) usa PCRE2 com JIT opcional e um [scanner ASCII](../src/ascii.hpp). O [BPE](../src/bpe.cpp) usa tabelas de consulta e fila de prioridade. O [algoritmo inicial](../tests/reference.hpp) serve de referência nos testes. A [comparação com Python](../tests/compare.py) usa tiktoken 0.14.0. Os arquivos GPT-2 convertidos pela referência produziram os mesmos 50.256 ranks de `r50k_base`. No Harmony, os dois nomes do ID 200018 são aceitos e a decodificação usa `<|endofprompt|>`, como na referência testada. As seções abaixo registram o plano original. Os [resultados medidos](../benchmarks/README.md) identificam as mudanças já incorporadas.
 
 ## 1. Fixar a referência
 
@@ -94,6 +94,20 @@ O200K   ["I'm", " camel", "Case", " ", "123", "45", "!\n"]
 ## 4. Depois da equivalência — vocabulário pré-processado
 
 Prioridade proposta para os primeiros experimentos. Medir separadamente o custo de abrir o vocabulário, consultar ranks e executar merges antes de escolher o formato definitivo.
+
+### Formato implementado
+
+O [conversor](../tools/pack.py) é acionado pelo CMake com
+`TIKTOKENCXX_PRECOMPUTE_VOCABULARIES=ON`. O formato `TKCXBIN1` contém
+a assinatura de oito bytes, a quantidade de posições de rank em 32 bits,
+o SHA-256 do original em 32 bytes e os offsets de 32 bits por rank com
+um offset final. Offsets repetidos indicam lacunas. Seguem 256 ranks de
+um byte, 65.536 ranks de pares e os bytes dos tokens concatenados.
+Os inteiros são little-endian e a tabela de pares usa 0xffffffff para ausência
+nos vocabulários oficiais. O leitor verifica o SHA-256 de todo o arquivo
+contra uma constante específica do encoding antes de interpretar os offsets.
+Ele copia os bytes em memória e constrói o índice hash para tokens maiores.
+Mapeamento de arquivo e flags adicionais continuam em avaliação.
 
 ### Conversão offline e distribuição
 

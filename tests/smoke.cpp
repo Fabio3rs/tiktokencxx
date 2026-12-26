@@ -1,3 +1,4 @@
+#include <memory>
 #include <filesystem>
 #include <stdexcept>
 #include <map>

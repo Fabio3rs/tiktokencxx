@@ -18,7 +18,11 @@ def corpus():
         "a\0b\r\n\t  ", "foo's I'LL we're YOU'VE", "1234567890", "a\U00011f04b",
         "a\U0001e030b", "if (x != 0) {\n    return x / 3;\n}\n", "0" * 17,
         "<|unknown|><|endoftext|><|endoftext|>!!", "x" * 129,
+        " " * 51648, "a" * 10001, "\t" * 65, "界" * 2049, "ab" * 32, "ab" * 33,
     ]
+    for n in (1, 2, 3, 31, 32, 33, 63, 64, 65):
+        for suffix in ("É", "中", "१२", "'ll", "'ſ", "AbC", "a\u0301", "🙂", "\r\n"):
+            yield "prefix " + "A" * n + "b" * n + suffix + " 1234567" + suffix
     rng = random.Random(20261226)
     alphabet = list("aAzZ09_!.// '-\t\r\n\0ãçßİΣπア你نก४🙂\u200d\u0301\u00a0") + [
         "'ll", "'RE", "'s", "\r\n", "   ", "<|endoftext|>", "<|fim_prefix|>", "<|start|>"
@@ -31,7 +35,7 @@ def field(data):
     return str(len(data)).encode() + b" " + data + b" "
 
 
-def compare(driver, directory, name, fixture):
+def compare(driver, directory, name, fixture, packed):
     enc = tiktoken.get_encoding(name)
     cases = [(mode, text) for text in corpus() for mode in ("o", "a")]
     cases.extend(("a", f"x{marker}y") for marker in sorted(enc.special_tokens_set))
@@ -47,10 +51,12 @@ def compare(driver, directory, name, fixture):
             out.write(" ".join(map(str, ids)).encode() + b" ")
             out.write(field(enc.decode_bytes(ids)) + field(enc.decode(ids).encode()) + b"\n")
     subprocess.run([driver, name, directory, fixture], check=True)
+    if packed:
+        subprocess.run([driver, name, packed, fixture], check=True)
     print(name, len(enc._mergeable_ranks), "ranks,", len(cases), "cases", flush=True)
 
 
-def main(driver, directory):
+def main(driver, directory, packed=None):
     print("tiktoken", tiktoken.__version__, flush=True)
     if tiktoken.__version__ != "0.14.0":
         raise RuntimeError("Install tiktoken==0.14.0 for the pinned comparison")
@@ -68,8 +74,15 @@ def main(driver, directory):
             for key in gpt2:
                 shutil.copyfile(Path(directory) / key, cache / key)
             names.append("gpt2")
+        if packed:
+            tampered = cache / "cl100k_base.tiktokenbin"
+            tampered.write_bytes((Path(packed) / tampered.name).read_bytes()[:-1])
+            result = subprocess.run([driver, "cl100k_base", tampered, cache / "unused"],
+                                    capture_output=True)
+            if result.returncode == 0 or b"Unexpected SHA-256" not in result.stderr:
+                raise AssertionError("Truncated packed vocabulary was not rejected by digest")
         for name in names:
-            compare(driver, directory, name, cache / "cases.bin")
+            compare(driver, directory, name, cache / "cases.bin", packed)
 
 
 if __name__ == "__main__":

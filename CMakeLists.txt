@@ -12,6 +12,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(ENABLE_TESTS "Enable tests" ${PROJECT_IS_TOP_LEVEL})
 option(TIKTOKENCXX_BUILD_EXAMPLE "Build the example executable" ${PROJECT_IS_TOP_LEVEL})
 option(TIKTOKENCXX_BUILD_MODULE "Build the optional C++20 module (import tiktokencxx;)" OFF)
+option(TIKTOKENCXX_ASCII "Scan unambiguous ASCII words and numbers directly" ON)
+option(TIKTOKENCXX_PCRE2_JIT "Use PCRE2 JIT when available" ON)
+option(TIKTOKENCXX_BUILD_BENCHMARK "Build the ordinary encoding benchmark" OFF)
 option(TIKTOKENCXX_INSTALL "Generate install and package rules" ${PROJECT_IS_TOP_LEVEL})
 
 # ============================================================
@@ -87,10 +90,12 @@ include(cmake/Vocabularies.cmake)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PCRE2_8 REQUIRED IMPORTED_TARGET libpcre2-8)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-add_library(tiktokencxx_lib STATIC src/lib.cpp src/encoding.cpp src/vocabulary.cpp)
+add_library(tiktokencxx_lib STATIC src/bpe.cpp src/lib.cpp src/encoding.cpp src/vocabulary.cpp)
 target_include_directories(tiktokencxx_lib PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(tiktokencxx_lib PRIVATE PkgConfig::PCRE2_8 OpenSSL::Crypto)
 target_compile_definitions(tiktokencxx_lib PRIVATE
+    TIKTOKENCXX_ASCII=$<BOOL:${TIKTOKENCXX_ASCII}>
+    TIKTOKENCXX_PCRE2_JIT=$<BOOL:${TIKTOKENCXX_PCRE2_JIT}>
     PCRE2_CODE_UNIT_WIDTH=8
     TIKTOKENCXX_INSTALL_VOCABS="${CMAKE_INSTALL_FULL_DATADIR}/tiktokencxx/encodings")
 if(SANITIZER_FLAGS)
@@ -116,6 +121,11 @@ endif()
 if(TIKTOKENCXX_BUILD_EXAMPLE)
     add_executable(tiktokencxx src/main.cpp)
     target_link_libraries(tiktokencxx PRIVATE tiktokencxx_lib)
+endif()
+
+if(TIKTOKENCXX_BUILD_BENCHMARK)
+    add_executable(tiktokencxx_bench benchmarks/enwik.cpp)
+    target_link_libraries(tiktokencxx_bench PRIVATE tiktokencxx_lib)
 endif()
 
 if(ENABLE_TESTS)

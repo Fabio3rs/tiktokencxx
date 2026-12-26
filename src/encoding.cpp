@@ -1,4 +1,5 @@
-#include "vocabulary.hpp"
+#include <tiktokencxx/tiktokencxx.hpp>
+#include "ascii.hpp"
 
 #include <pcre2.h>
 
@@ -30,11 +31,15 @@ Pattern compile(std::string_view pattern) {
     int error{};
     PCRE2_SIZE offset{};
     Pattern code(pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern.data()), pattern.size(),
-                               PCRE2_UTF | PCRE2_UCP, &error, &offset, nullptr), pcre2_code_free);
+                               PCRE2_UTF | PCRE2_UCP | PCRE2_ANCHORED, &error, &offset, nullptr), pcre2_code_free);
     if (!code) {
         throw std::runtime_error("PCRE2 compile error " + std::to_string(error) +
                                  " at byte " + std::to_string(offset));
     }
+#if TIKTOKENCXX_PCRE2_JIT
+    // pcre2_match automatically uses the interpreter if JIT compilation fails.
+    static_cast<void>(pcre2_jit_compile(code.get(), PCRE2_JIT_COMPLETE));
+#endif
     return code;
 }
 
@@ -53,6 +58,7 @@ Ranks harmony_tokens() {
 }
 
 struct Encoding::Rules {
+    detail::Family family;
     Pattern pattern;
     Ranks specials;
 };
@@ -84,17 +90,19 @@ Encoding get_encoding(std::string_view name, const std::filesystem::path& source
         throw std::invalid_argument("Unknown encoding " + std::string(name));
     }
 
-    Encoding encoding(detail::load_vocabulary(vocab, source));
+    Encoding encoding(vocab, source);
     for (const auto& [token, id] : specials) {
         // Harmony defines two names for 200018. Use the spelling decoded by 0.14.0.
         if (name == "o200k_harmony" && token == "<|reserved_200018|>") {
             continue;
         }
-        if (!encoding.decoder_.emplace(id, token).second) {
+        if (encoding.has_ordinary(id) || !encoding.decoder_.emplace(id, token).second) {
             throw std::invalid_argument("Special token ID collision");
         }
     }
-    encoding.rules_ = std::make_shared<Encoding::Rules>(compile(pattern), std::move(specials));
+    const auto family = pattern == r50k ? detail::Family::gpt :
+                        pattern == cl100k ? detail::Family::cl : detail::Family::o;
+    encoding.rules_ = std::make_shared<Encoding::Rules>(family, compile(pattern), std::move(specials));
     return encoding;
 }
 
@@ -107,12 +115,28 @@ void Encoding::append_ordinary(std::string_view text, std::back_insert_iterator<
     if (!match) {
         throw std::bad_alloc();
     }
+#if TIKTOKENCXX_ASCII
+    detail::Ascii ascii(rules_->family);
+#endif
     std::size_t offset = 0;
     while (offset < text.size()) {
+#if TIKTOKENCXX_ASCII
+        if (offset != 0) {
+            if (const auto length = ascii.prefix(text.substr(offset))) {
+                append_piece(text.substr(offset, length), output);
+                offset += length;
+                continue;
+            }
+        }
+#endif
         // The first call checks the entire subject. All subsequent offsets are match boundaries.
-        const auto options = PCRE2_ANCHORED | (offset == 0 ? 0U : PCRE2_NO_UTF_CHECK);
-        const int rc = pcre2_match(code, reinterpret_cast<PCRE2_SPTR8>(text.data()), text.size(),
+        const auto options = offset == 0 ? 0U : PCRE2_NO_UTF_CHECK;
+        int rc = pcre2_match(code, reinterpret_cast<PCRE2_SPTR8>(text.data()), text.size(),
                                    offset, options, match.get(), nullptr);
+        if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
+            rc = pcre2_match(code, reinterpret_cast<PCRE2_SPTR8>(text.data()), text.size(),
+                             offset, options | PCRE2_NO_JIT, match.get(), nullptr);
+        }
         if (rc <= PCRE2_ERROR_UTF8_ERR1 && rc >= PCRE2_ERROR_UTF8_ERR21) {
             throw std::invalid_argument("Invalid UTF-8 input");
         }
@@ -126,10 +150,7 @@ void Encoding::append_ordinary(std::string_view text, std::back_insert_iterator<
         if (bounds[0] != offset || bounds[1] <= offset) {
             throw std::runtime_error("Invalid PCRE2 match boundaries");
         }
-        const auto ids = encode_single_piece(text.substr(offset, bounds[1] - offset));
-        for (auto id : ids) {
-            *output++ = id;
-        }
+        append_piece(text.substr(offset, bounds[1] - offset), output);
         offset = bounds[1];
     }
 }
@@ -139,6 +160,7 @@ std::vector<Rank> Encoding::encode_ordinary(std::string_view text) const {
         throw std::logic_error("Text encoding requires get_encoding");
     }
     std::vector<Rank> tokens;
+    tokens.reserve(text.size() / 3);
     append_ordinary(text, std::back_inserter(tokens));
     return tokens;
 }

@@ -64,9 +64,37 @@ de cache de `vocab.bpe` e `encoder.json` também estão no diretório.
 GoogleTest habilita testes unitários adicionais. O módulo C++20 é opcional
 com `-DTIKTOKENCXX_BUILD_MODULE=ON` e requer compilador e gerador compatíveis.
 
-O algoritmo de merges ainda é quadrático em fragmentos longos. Diferenças
-entre as versões Unicode de PCRE2 e tiktoken podem afetar a segmentação.
-Consulte o [plano de validação e otimização](docs/plano-tokenizacao.md).
+## Desempenho
+
+A biblioteca consulta diretamente tokens de um e dois bytes e usa uma tabela
+hash com comparação dos bytes para os maiores. O BPE mantém as prioridades
+dos pares vizinhos e usa uma fila de prioridade em fragmentos acima de 64 bytes.
+O scanner ASCII cobre palavras e números com limites inequívocos. O PCRE2
+processa o primeiro fragmento, valida o UTF-8 e trata os demais casos.
+Desative essas duas otimizações de segmentação com
+`-DTIKTOKENCXX_ASCII=OFF -DTIKTOKENCXX_PCRE2_JIT=OFF`.
+Diferenças de versão Unicode ainda podem afetar a segmentação.
+
+Para converter os originais disponíveis em arquivos `.tiktokenbin` durante
+a compilação, habilite `-DTIKTOKENCXX_PRECOMPUTE_VOCABULARIES=ON`. O conversor
+usa Python 3 e a biblioteca padrão. O exemplo usa GCC 14 e arquivos locais.
+
+```sh
+cmake -S . -B build/gcc14 -G Ninja -DCMAKE_CXX_COMPILER=g++-14 \
+  -DCMAKE_BUILD_TYPE=Release -DTIKTOKENCXX_BUILD_MODULE=ON \
+  -DTIKTOKENCXX_VOCAB_DIR="$PWD/build/vocab" \
+  -DTIKTOKENCXX_PRECOMPUTE_VOCABULARIES=ON
+cmake --build build/gcc14
+printf 'Olá, mundo!' | build/gcc14/tiktokencxx cl100k_base build/gcc14/packed
+```
+
+Em um diretório explícito ou no diretório de instalação, um arquivo binário
+existente tem prioridade. Para forçar o original, informe o caminho completo
+do arquivo `.tiktoken`. Ambos os formatos são verificados por SHA-256 e
+funcionam sem Python em tempo de execução.
+
+Consulte o [benchmark enwik9](benchmarks/README.md) e o
+[plano de validação e otimização](docs/plano-tokenizacao.md).
 
 ## Consumer
 
