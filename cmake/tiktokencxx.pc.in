@@ -1,0 +1,13 @@
+prefix=@pc_prefix@
+includedir=@pc_includedir@
+libdir=@pc_libdir@
+cxx_module_dir=@pc_module_dir@
+cxx_modules=tiktokencxx
+cxx_module_tiktokencxx=${cxx_module_dir}/tiktokencxx.cppm
+
+Name: tiktokencxx
+Description: @PROJECT_DESCRIPTION@
+Version: @PROJECT_VERSION@
+Requires.private: libpcre2-8 libcrypto
+Libs: -L"${libdir}" -ltiktokencxx
+Cflags: -I"${includedir}"

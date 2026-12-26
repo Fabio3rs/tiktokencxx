@@ -1,0 +1,13 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(PkgConfig)
+pkg_check_modules(PCRE2_8 REQUIRED IMPORTED_TARGET libpcre2-8)
+find_dependency(OpenSSL COMPONENTS Crypto)
+
+include("${CMAKE_CURRENT_LIST_DIR}/tiktokencxxTargets.cmake")
+set(tiktokencxx_module_FOUND @TIKTOKENCXX_BUILD_MODULE@)
+if(tiktokencxx_module_FOUND)
+    include("${CMAKE_CURRENT_LIST_DIR}/tiktokencxxModuleTargets.cmake")
+endif()
+check_required_components(tiktokencxx)

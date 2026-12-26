@@ -1,5 +1,61 @@
+#include <tiktokencxx/tiktokencxx.hpp>
 #include <gtest/gtest.h>
 
-TEST(SampleTest, BasicTest) {
-    EXPECT_EQ(1, 1);
+using tiktokencxx::Encoding;
+using Tokens = std::vector<tiktokencxx::Rank>;
+
+TEST(EncodingTest, MergesLeftmostThenReconsidersNeighbors) {
+    const Encoding encoding({{"a", 0}, {"b", 1}, {"aa", 2}, {"aab", 3}});
+    EXPECT_EQ(encoding.encode_single_piece("aaa"), (Tokens{2, 0}));
+    EXPECT_EQ(encoding.encode_single_piece("aaba"), (Tokens{3, 0}));
 }
+
+TEST(EncodingTest, HandlesBinaryAndEmptyPieces) {
+    const std::string bytes("\0\xff", 2);
+    const Encoding encoding({{bytes.substr(0, 1), 1}, {bytes.substr(1), 2}});
+    EXPECT_EQ(encoding.decode_bytes(encoding.encode_single_piece(bytes)), bytes);
+    EXPECT_TRUE(encoding.encode_single_piece("").empty());
+    EXPECT_TRUE(encoding.decode_bytes({}).empty());
+}
+
+TEST(EncodingTest, RejectsInvalidVocabularyAndUnknownTokens) {
+    EXPECT_THROW((Encoding{{{"a", 0}, {"b", 0}}}), std::invalid_argument);
+    EXPECT_THROW((Encoding{{{"", 0}}}), std::invalid_argument);
+    const Encoding encoding({{"a", 0}});
+    EXPECT_THROW(static_cast<void>(encoding.encode_single_piece("b")), std::out_of_range);
+    EXPECT_THROW(static_cast<void>(encoding.decode_bytes(Tokens{1})), std::out_of_range);
+}
+
+TEST(EncodingTest, HandlesUtf8AcrossTokensAndMalformedSequences) {
+    const Encoding encoding({{"\xf0\x9f", 1}, {"\x91\x8d", 2}, {"\xed\xa0\x80", 3}, {"x", 4}});
+    EXPECT_EQ(encoding.decode(Tokens{1, 2}), "\xf0\x9f\x91\x8d");
+    EXPECT_EQ(encoding.decode(Tokens{1, 4}), "\xef\xbf\xbdx");
+    EXPECT_EQ(encoding.decode(Tokens{3}), "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd");
+    EXPECT_THROW(static_cast<void>(encoding.decode(Tokens{1}, tiktokencxx::DecodeErrors::strict)),
+                 std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(encoding.encode("x")), std::logic_error);
+    EXPECT_THROW(static_cast<void>(tiktokencxx::get_encoding("unknown")), std::invalid_argument);
+}
+
+#ifdef TEST_CL100K
+TEST(EncodingTest, Cl100kOriginalVocabulary) {
+    const auto encoding = tiktokencxx::get_encoding("cl100k_base", TEST_CL100K);
+    EXPECT_EQ(encoding.encode("hello world"), (Tokens{15339, 1917}));
+    EXPECT_EQ(encoding.encode("'rer"), (Tokens{2351, 81}));
+    EXPECT_EQ(encoding.encode("today\n  \n"), (Tokens{31213, 14211}));
+    EXPECT_EQ(encoding.encode_ordinary("<|endoftext|>"), (Tokens{27, 91, 8862, 728, 428, 91, 29}));
+    EXPECT_THROW(static_cast<void>(encoding.encode("a<|endoftext|>b")), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(encoding.encode("a b \xff")), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(encoding.decode_bytes(Tokens{100256})), std::out_of_range);
+    EXPECT_THROW(static_cast<void>(tiktokencxx::get_encoding("o200k_base", TEST_CL100K)),
+                 std::invalid_argument);
+
+    tiktokencxx::SpecialTokens policy{.allowed = {"<|endoftext|>"}};
+    EXPECT_EQ(encoding.encode("hello <|endoftext|>", policy), (Tokens{15339, 220, 100257}));
+    EXPECT_THROW(static_cast<void>(encoding.encode("<|fim_prefix|>", policy)), std::invalid_argument);
+    policy.disallowed.emplace();
+    EXPECT_EQ(encoding.encode("<|fim_prefix|>", policy), encoding.encode_ordinary("<|fim_prefix|>"));
+    policy.disallowed->insert("<|endoftext|>");
+    EXPECT_THROW(static_cast<void>(encoding.encode("<|endoftext|>", policy)), std::invalid_argument);
+}
+#endif

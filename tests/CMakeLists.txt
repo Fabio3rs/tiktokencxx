@@ -1,10 +1,42 @@
-add_executable(tiktokencxx_tests
-    test.cpp
-)
+include(smoke.cmake)
 
-target_link_libraries(tiktokencxx_tests PRIVATE
-    tiktokencxx_lib
-    GTest::GTest GTest::Main
-)
+find_package(GTest QUIET)
+if(GTest_FOUND)
+    include(GoogleTest)
+    add_executable(tiktokencxx_tests test.cpp)
+    target_link_libraries(tiktokencxx_tests PRIVATE tiktokencxx_lib GTest::gtest_main)
+    if(EXISTS "${TIKTOKENCXX_VOCAB_DIR}/cl100k_base.tiktoken")
+        target_compile_definitions(tiktokencxx_tests PRIVATE TEST_CL100K="${TIKTOKENCXX_VOCAB_DIR}/cl100k_base.tiktoken")
+    endif()
+    gtest_discover_tests(tiktokencxx_tests)
+endif()
 
-gtest_discover_tests(tiktokencxx_tests)
+if(PROJECT_IS_TOP_LEVEL AND TIKTOKENCXX_INSTALL AND NOT CMAKE_CROSSCOMPILING)
+    foreach(dir LIBDIR INCLUDEDIR DATADIR DOCDIR)
+        if(IS_ABSOLUTE "${CMAKE_INSTALL_${dir}}")
+            return()
+        endif()
+    endforeach()
+    add_test(NAME tiktokencxx.installed COMMAND "${CMAKE_COMMAND}"
+        "-Dproject_binary=${PROJECT_BINARY_DIR}"
+        "-Dtest_binary=${CMAKE_CURRENT_BINARY_DIR}/installed/$<CONFIG>"
+        "-Dtest_config=$<CONFIG>"
+        "-Dtest_generator=${CMAKE_GENERATOR}"
+        "-Dtest_platform=${CMAKE_GENERATOR_PLATFORM}"
+        "-Dtest_toolset=${CMAKE_GENERATOR_TOOLSET}"
+        "-Dtest_toolchain=${CMAKE_TOOLCHAIN_FILE}"
+        "-Dtest_compiler=${CMAKE_CXX_COMPILER}"
+        "-Dtest_flags=${CMAKE_CXX_FLAGS}"
+        "-Dtest_module=${TIKTOKENCXX_BUILD_MODULE}"
+        "-Dtest_libdir=${CMAKE_INSTALL_LIBDIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/installed/run.cmake")
+endif()
+
+option(TIKTOKENCXX_TEST_PYTHON "Compare local vocabularies with Python tiktoken 0.14.0" OFF)
+if(TIKTOKENCXX_TEST_PYTHON)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(tiktokencxx_compare compare.cpp)
+    target_link_libraries(tiktokencxx_compare PRIVATE tiktokencxx_lib)
+    add_test(NAME tiktokencxx.python COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/compare.py" $<TARGET_FILE:tiktokencxx_compare> "${TIKTOKENCXX_VOCAB_DIR}")
+endif()

@@ -1,0 +1,11 @@
+add_executable(tiktokencxx_smoke "${CMAKE_CURRENT_LIST_DIR}/smoke.cpp")
+target_link_libraries(tiktokencxx_smoke PRIVATE tiktokencxx::tiktokencxx)
+add_test(NAME tiktokencxx.header COMMAND tiktokencxx_smoke)
+
+if(TIKTOKENCXX_BUILD_MODULE)
+    add_executable(tiktokencxx_module_smoke "${CMAKE_CURRENT_LIST_DIR}/smoke.cpp")
+    set_property(TARGET tiktokencxx_module_smoke PROPERTY CXX_SCAN_FOR_MODULES ON)
+    target_compile_definitions(tiktokencxx_module_smoke PRIVATE USE_MODULE)
+    target_link_libraries(tiktokencxx_module_smoke PRIVATE tiktokencxx::tiktokencxx_module)
+    add_test(NAME tiktokencxx.module COMMAND tiktokencxx_module_smoke)
+endif()
