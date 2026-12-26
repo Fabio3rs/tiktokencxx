@@ -43,6 +43,11 @@ TEST(EncodingTest, HandlesUtf8AcrossTokensAndMalformedSequences) {
 #ifdef TEST_CL100K
 TEST(EncodingTest, Cl100kOriginalVocabulary) {
     const auto encoding = tiktokencxx::get_encoding("cl100k_base", TEST_CL100K);
+    // Each pair shares a packed short key. Length must distinguish hits and misses.
+    EXPECT_EQ(encoding.encode_single_piece("aaa"), Tokens{33746});
+    EXPECT_EQ(encoding.encode_single_piece("aaaa"), Tokens{29558});
+    EXPECT_EQ(encoding.encode_single_piece("abc"), Tokens{13997});
+    EXPECT_EQ(encoding.encode_single_piece("abbc"), (Tokens{370, 9081}));
     EXPECT_EQ(encoding.encode("hello world"), (Tokens{15339, 1917}));
     EXPECT_EQ(encoding.encode("'rer"), (Tokens{2351, 81}));
     EXPECT_EQ(encoding.encode("today\n  \n"), (Tokens{31213, 14211}));

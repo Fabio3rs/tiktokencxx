@@ -292,3 +292,96 @@ conferiram os 856.324.017 IDs com tiktoken 0.14.0, inclusive o protótipo de
 Os 20 MB de treino do PGO fazem parte do arquivo completo. Use a comparação
 de cinco rodadas na amostra disjunta para estimar o ganho de PGO em dados
 fora do treino. A compilação padrão usa as três otimizações sem exigir PGO.
+
+## Tabelas para chaves de três e quatro bytes
+
+Na amostra de 100.020.764 bytes do enwik9, 20.171.676 das 33.470.631 buscas
+na tabela hash do CL100K usaram três ou quatro bytes. Cada comprimento agora
+tem uma tabela com entradas de oito bytes, quatro para a chave e quatro para
+o rank. A chave reúne o primeiro e o último par de bytes. Em `abc` os pares
+são `ab` e `bc`, iguais aos de `abbc`. As tabelas separadas distinguem esses
+casos sem gravar o comprimento. O formato TKCXBIN1 permanece igual.
+
+A carga conta os comprimentos pelos offsets e reserva até um terço de
+ocupação nas tabelas curtas e até dois terços na geral. A capacidade de cada
+tabela é uma potência de dois. A mistura do hash incorpora os bits altos da
+chave antes da multiplicação. Clang e GCC expandem `lookup` e `position` nos
+pontos de chamada. Por isso a porcentagem de amostras por função deixou de
+ser diretamente comparável com a da versão anterior (`e08a540`).
+
+### Memória e colisões
+
+A memória abaixo soma as capacidades das tabelas hash em x86-64. Exclui o
+texto do vocabulário, offsets e tabelas diretas de um e dois bytes. Uma
+execução instrumentada contou cada posição examinada após a primeira,
+incluindo buscas sem resultado. Os máximos são por consulta nessa amostra.
+
+| Encoding | MiB antes → depois | Posições extras antes → depois | Máximo antes → depois |
+|---|---:|---:|---:|
+| gpt2 | 2 → 1,375 | 16.380.576 → 14.760.637 | 32 → 54 |
+| cl100k_base | 4 → 3 | 13.044.021 → 11.655.838 | 34 → 43 |
+| o200k_base | 8 → 5,5 | 15.178.915 → 14.308.812 | 81 → 59 |
+
+No CL100K, as posições extras nas buscas de três e quatro bytes caíram de
+4.655.094 para 1.572.415. Nas demais buscas subiram de 8.388.927 para
+10.083.423 com a tabela geral menor. A redução no total foi de 10,6%.
+
+### Vazão e perfil
+
+Mediana em MB/s de cinco rodadas na CPU 3 do Ryzen 9 5900X, com Clang 23
+em Release. A medição seguiu `benchmarks/profile.sh` no NativeLab, incluindo
+também o executável anterior na alternância de ordem. Os 100 documentos de
+teste são disjuntos dos 20 usados pelo LLVM para treinar o PGO.
+
+| Encoding | Anterior | Atual | Ganho sem PGO | Atual com PGO |
+|---|---:|---:|---:|---:|
+| gpt2 | 109,78 | 119,39 | 8,8% | 125,62 |
+| cl100k_base | 105,29 | 112,97 | 7,3% | 119,16 |
+| o200k_base | 97,10 | 108,80 | 12,0% | 114,53 |
+
+Contadores de `perf stat` sem PGO, em milhões, na região de tokenização.
+A comparação usa a coleta da rodada anterior e uma nova coleta no mesmo host.
+
+| Encoding | Ciclos antes → depois | Instruções antes → depois | Falhas de cache antes → depois |
+|---|---:|---:|---:|
+| gpt2 | 4.027 → 3.705 | 9.707 → 8.667 | 18,18 → 19,22 |
+| cl100k_base | 4.240 → 4.022 | 10.233 → 9.204 | 20,13 → 23,24 |
+| o200k_base | 4.493 → 4.195 | 10.588 → 9.567 | 25,77 → 29,74 |
+
+As falhas de cache aumentaram nos três encodings, apesar da redução de
+memória. No CL100K, `perf record` atribuiu 43,2% das amostras de ciclos a
+`Index::small` e 22,5% a `append_piece`. Ambas incluem consultas expandidas
+pelo compilador. Com `perf report --sort srcline`, as condições dos laços
+de busca representam 11,26% das amostras nas tabelas curtas, 10,18% nas
+chaves de cinco a oito bytes e 2,94% nas maiores. A soma dessas linhas
+é 24,38%, próxima dos 23,81% das condições equivalentes na versão anterior.
+Essas proporções não medem o tempo absoluto da busca.
+
+### enwik9 completo após a divisão das tabelas
+
+Uma passagem de 1.000.000.000 de bytes por variante, em MB/s, com as mesmas
+CPUs 3, 7 e 10 da rodada anterior. Os executáveis anteriores foram medidos
+novamente. As seis variantes, incluindo GCC 14.2 com TKCXBIN1, conferiram
+todos os 856.324.017 IDs dos três encodings com tiktoken 0.14.0. O arquivo
+completo inclui os 20 documentos de treino do PGO.
+
+| Encoding | Clang 23 antes → depois | GCC 14.2 antes → depois | Clang 23 com PGO | GCC 14.2 com TKCXBIN1 |
+|---|---:|---:|---:|---:|
+| gpt2 | 106,05 → 115,55 | 108,28 → 110,00 | 121,54 | 109,40 |
+| cl100k_base | 101,78 → 108,93 | 104,64 → 103,61 | 114,62 | 103,00 |
+| o200k_base | 96,89 → 103,74 | 100,98 → 99,98 | 109,32 | 101,17 |
+
+O GCC 14.2 variou entre −1,0% e +1,6% nessa passagem. Na amostra de 100 MB
+em três rodadas na CPU 3, as medianas ficaram a menos de 1% da versão
+anterior. Também testamos o efeito de `[[gnu::always_inline]]` no GCC com
+a nova organização das tabelas, em MB/s.
+
+| Encoding | Anterior | Atual | Sem forçar expansão | Forçando apenas lookup |
+|---|---:|---:|---:|---:|
+| gpt2 | 113,49 | 113,68 | 110,98 | 114,68 |
+| cl100k_base | 108,29 | 109,08 | 105,37 | 111,27 |
+| o200k_base | 105,99 | 106,62 | 103,11 | 107,03 |
+
+Forçar apenas a expansão de `lookup` ganhou entre 0,4% e 2,0% sobre a
+versão atual nessa amostra. Mantivemos a mesma configuração para os dois
+compiladores até confirmar esse pequeno ganho em outros textos.

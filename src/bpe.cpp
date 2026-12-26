@@ -44,6 +44,14 @@ struct Encoding::Index {
     std::array<Score, 256> single;
     std::vector<Score> pairs;
     std::vector<Slot> slots;
+    // Loaded vocabularies have ranks below UINT32_MAX. Custom ranks can use
+    // the full range and stay in the general table.
+    static constexpr Rank empty_rank = std::numeric_limits<Rank>::max();
+    struct ShortSlot {
+        std::uint32_t value{};
+        Rank rank = empty_rank;
+    };
+    std::array<std::vector<ShortSlot>, 2> short_slots;
     std::size_t max_length = 0;
 
     explicit Index(Ranks ranks) : storage(std::move(ranks)), pairs(65536, missing),
@@ -54,8 +62,23 @@ struct Encoding::Index {
         }
     }
 
-    explicit Index(detail::Vocabulary data) : vocab(std::move(data)), pairs(65536, missing),
-                                             slots(std::bit_ceil(vocab.offsets.size() * 2)) {
+    explicit Index(detail::Vocabulary data) : vocab(std::move(data)), pairs(65536, missing) {
+        std::array<std::size_t, 2> counts{};
+        std::size_t longer = 0;
+        for (std::size_t i = 1; i < vocab.offsets.size(); ++i) {
+            const auto length = vocab.offsets[i] - vocab.offsets[i - 1];
+            if (length == 3 || length == 4) {
+                ++counts[length - 3];
+            } else if (length > 4) {
+                ++longer;
+            }
+        }
+        // Keep the frequently queried short tables at most one third full.
+        // The general table can reach two thirds. Always leave an empty slot.
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            short_slots[i].resize(std::bit_ceil(counts[i] * 3 + 1));
+        }
+        slots.resize(std::bit_ceil(longer + longer / 2 + 1));
         single.fill(missing);
         if (!vocab.direct.empty()) {
             for (std::size_t i = 0; i < single.size(); ++i) {
@@ -86,6 +109,10 @@ struct Encoding::Index {
             single[static_cast<unsigned char>(bytes.front())] = rank;
         } else if (bytes.size() == 2) {
             pairs[pair_key(bytes)] = rank;
+        } else if (bytes.size() <= 4 && !short_slots[0].empty()) {
+            auto& table = short_slots[bytes.size() - 3];
+            const auto value = short_key(bytes);
+            table[short_position(table, value)] = {value, rank};
         } else if (bytes.size() <= std::numeric_limits<std::uint32_t>::max()) {
             auto& slot = slots[position(bytes)];
             slot.size = static_cast<std::uint32_t>(bytes.size());
@@ -96,6 +123,21 @@ struct Encoding::Index {
                 slot.data = bytes.data();
             }
         }
+    }
+
+    // Separate tables make the length implicit. The two pairs overlap
+    // for three bytes, so no load can cross the end of the input.
+    static std::uint32_t short_key(std::string_view key) {
+        return static_cast<std::uint32_t>(pair_key(key) | (pair_key(key.substr(key.size() - 2)) << 16));
+    }
+
+    static std::size_t short_position(const std::vector<ShortSlot>& table, std::uint32_t value) {
+        const auto mask = table.size() - 1;
+        auto i = bucket(value, 0) & mask;
+        while (table[i].rank != empty_rank && table[i].value != value) {
+            i = (i + 1) & mask;
+        }
+        return i;
     }
 
     // The first and last four bytes cover a 4..8-byte key completely.
@@ -113,7 +155,7 @@ struct Encoding::Index {
 
     static std::uint32_t bucket(std::uint64_t value, std::size_t length) {
         // High half of a wrapping 64-bit multiplicative hash.
-        const auto mixed = value ^ (std::uint64_t{length} << 15);
+        const auto mixed = value ^ (value >> 29) ^ (std::uint64_t{length} << 15);
         constexpr std::uint64_t multiplier = 0x9e3779b97f4a7c15ULL;
         std::uint64_t product{};
 #if defined(__GNUC__) || defined(__clang__)
@@ -124,7 +166,7 @@ struct Encoding::Index {
         return static_cast<std::uint32_t>(product >> 32);
     }
 
-    std::size_t position(std::string_view key) const {
+    [[gnu::always_inline]] std::size_t position(std::string_view key) const {
         const auto mask = slots.size() - 1;
         if (key.size() <= 8) {
             const auto value = pack(key);
@@ -142,12 +184,17 @@ struct Encoding::Index {
         return i;
     }
 
-    Score lookup(std::string_view key) const {
+    [[gnu::always_inline]] Score lookup(std::string_view key) const {
         if (key.size() == 1) {
             return single[static_cast<unsigned char>(key.front())];
         }
         if (key.size() == 2) {
             return pairs[pair_key(key)];
+        }
+        if (key.size() <= 4 && !short_slots[0].empty()) {
+            const auto& table = short_slots[key.size() - 3];
+            const auto rank = table[short_position(table, short_key(key))].rank;
+            return rank == empty_rank ? missing : rank;
         }
         if (key.size() > max_length) {
             return missing;

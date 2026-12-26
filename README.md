@@ -66,9 +66,13 @@ com `-DTIKTOKENCXX_BUILD_MODULE=ON` e requer compilador e gerador compatíveis.
 
 ## Desempenho
 
-A biblioteca consulta diretamente tokens de um e dois bytes. Na tabela hash,
-as chaves de três a oito bytes são comparadas como um inteiro de 64 bits
-mais o comprimento. Para chaves maiores, compara os bytes completos.
+A biblioteca consulta diretamente tokens de um e dois bytes. Nos vocabulários
+oficiais, duas tabelas hash separam as chaves de três e quatro bytes. Cada
+entrada guarda a chave completa e o rank em oito bytes. A tabela geral compara
+chaves de até oito bytes como um inteiro de 64 bits mais o comprimento.
+Ela também atende às chaves de três e quatro bytes dos vocabulários
+personalizados, que podem usar qualquer rank de 32 bits. Para chaves maiores
+que oito bytes, a biblioteca compara todos os bytes.
 O BPE reaproveita o rank dos merges em fragmentos de até 64 bytes e usa
 uma fila de prioridade nos maiores. O scanner ASCII cobre palavras, números,
 pontuação e espaços com limites inequívocos. O PCRE2 processa o primeiro
