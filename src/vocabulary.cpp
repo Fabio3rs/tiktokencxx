@@ -31,9 +31,14 @@ fs::path locate(const Vocab& vocab, const fs::path& source) {
         if (!fs::is_directory(source)) {
             return source;
         }
-        const auto packed = source / (filename + "bin");
-        const auto original = source / filename;
-        return fs::exists(packed) ? packed : fs::exists(original) ? original : source / vocab.key;
+        auto path = source / (filename + "bin");
+        if (!fs::exists(path)) {
+            path = source / filename;
+            if (!fs::exists(path)) {
+                path = source / vocab.key;
+            }
+        }
+        return path;
     }
     const auto* cache = std::getenv("TIKTOKEN_CACHE_DIR");
     if (!cache) {
@@ -104,18 +109,20 @@ std::string_view read_field(std::string_view& data) {
 }
 
 Vocabulary unpack(std::string_view data) {
-    if (data.size() < 44 || !data.starts_with("TKCXBIN1")) {
+    constexpr std::string_view magic = "TKCXBIN1";
+    constexpr auto header_size = magic.size() + sizeof(std::uint32_t) + SHA256_DIGEST_LENGTH;
+    if (data.size() < header_size || !data.starts_with(magic)) {
         throw std::invalid_argument("Invalid packed vocabulary header");
     }
-    data.remove_prefix(8);
+    data.remove_prefix(magic.size());
     const auto count = read_word(data);
-    data.remove_prefix(32); // SHA-256 of the original .tiktoken
+    data.remove_prefix(SHA256_DIGEST_LENGTH); // SHA-256 of the original .tiktoken
     Vocabulary result;
     result.offsets.resize(static_cast<std::size_t>(count) + 1);
     for (auto& offset : result.offsets) {
         offset = read_word(data);
     }
-    result.direct.resize(256 + 65536);
+    result.direct.resize(Vocabulary::byte_count + Vocabulary::pair_count);
     for (auto& id : result.direct) {
         id = read_word(data);
     }
@@ -136,7 +143,7 @@ void load_specials(std::string_view name, const fs::path& path, Ranks& specials)
     buffer << file.rdbuf();
     auto data = buffer.view();
     constexpr std::string_view magic = "TKCXSPL1";
-    constexpr std::size_t checksum = 2 * SHA256_DIGEST_LENGTH;
+    constexpr std::size_t checksum = std::size_t{2} * SHA256_DIGEST_LENGTH;
     if (!data.starts_with(magic) || data.size() < magic.size() + checksum ||
         sha256(data.substr(0, data.size() - checksum)) != data.substr(data.size() - checksum)) {
         throw std::invalid_argument("Invalid special token header or SHA-256");
@@ -151,7 +158,7 @@ void load_specials(std::string_view name, const fs::path& path, Ranks& specials)
         const auto id = read_word(data);
         const auto token = read_field(data);
         if (token.size() < 5 || !token.starts_with("<|") || !token.ends_with("|>") ||
-            token.substr(2, token.size() - 4).find_first_of("<>|") != token.npos) {
+            token.substr(2, token.size() - 4).find_first_of("<>|") != std::string_view::npos) {
             throw std::invalid_argument("Invalid special token marker");
         }
         if (!specials.emplace(decode_utf8(token, DecodeErrors::strict), id).second) {

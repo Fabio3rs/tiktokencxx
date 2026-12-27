@@ -128,6 +128,7 @@ if(TIKTOKENCXX_BUILD_EXAMPLE)
 endif()
 
 if(TIKTOKENCXX_BUILD_BENCHMARK)
+    add_executable(tiktokencxx_cache_sim benchmarks/cache_sim.cpp)
     add_executable(tiktokencxx_bench benchmarks/enwik.cpp)
     target_link_libraries(tiktokencxx_bench PRIVATE tiktokencxx_lib)
 endif()

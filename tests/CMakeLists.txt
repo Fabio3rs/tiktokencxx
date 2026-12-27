@@ -37,6 +37,10 @@ endif()
 option(TIKTOKENCXX_TEST_PYTHON "Compare local vocabularies with Python tiktoken 0.14.0" OFF)
 if(TIKTOKENCXX_TEST_PYTHON)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    if(TARGET tiktokencxx_cache_sim)
+        add_test(NAME tiktokencxx.cache_sim COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cache_sim.py" $<TARGET_FILE:tiktokencxx_cache_sim>)
+    endif()
     add_test(NAME tiktokencxx.download COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/download.py" "${TIKTOKENCXX_VOCAB_DIR}")
     add_executable(tiktokencxx_compare compare.cpp)

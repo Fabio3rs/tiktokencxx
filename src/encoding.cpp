@@ -175,7 +175,7 @@ std::vector<Rank> Encoding::encode(std::string_view text, const SpecialTokens& p
     }
     if (policy.disallowed) {
         for (const auto& literal : *policy.disallowed) {
-            if (text.find(literal) != text.npos) {
+            if (text.find(literal) != std::string_view::npos) {
                 throw std::invalid_argument("Disallowed special token " + literal);
             }
         }
@@ -184,9 +184,9 @@ std::vector<Rank> Encoding::encode(std::string_view text, const SpecialTokens& p
     std::size_t start = 0;
     // All registered specials have the form <|name|>. Unknown and ordinary
     // markers must stay in the same subject so they introduce no BPE boundary.
-    for (auto pos = text.find("<|"); pos != text.npos; pos = text.find("<|", pos + 2)) {
+    for (auto pos = text.find("<|"); pos != std::string_view::npos; pos = text.find("<|", pos + 2)) {
         const auto end = text.find_first_of("<|", pos + 2);
-        if (end == text.npos || text.substr(end, 2) != "|>") {
+        if (end == std::string_view::npos || text.substr(end, 2) != "|>") {
             continue;
         }
         const auto found = rules_->specials.find(text.substr(pos, end + 2 - pos));

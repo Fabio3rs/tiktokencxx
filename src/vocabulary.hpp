@@ -3,11 +3,14 @@
 
 namespace tiktokencxx::detail {
 struct Vocabulary {
+    static constexpr std::size_t byte_count = 256;
+    static constexpr std::size_t pair_count = byte_count * byte_count;
+
     std::string pool;
     std::vector<std::uint32_t> offsets;
     std::vector<Rank> direct;
 
-    std::string_view bytes(Rank id) const {
+    [[nodiscard]] std::string_view bytes(Rank id) const {
         if (offsets.empty() || id >= offsets.size() - 1) {
             return {};
         }

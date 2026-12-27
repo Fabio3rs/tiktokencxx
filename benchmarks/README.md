@@ -948,9 +948,13 @@ documents. Adjust `build/opt23` to your build directory.
 ```sh
 CXX=clang++ python3.11 benchmarks/cache_trace.py build/opt23 \
     .work/benchmarks/enwik9 build/vocab cl100k_base build/cl.trace
-clang++ -std=c++20 -O3 benchmarks/cache_sim.cpp -o build/cache_sim
-build/cache_sim build/cl.trace build/cl.keys
+cmake --build build/bench --target tiktokencxx_cache_sim
+build/bench/tiktokencxx_cache_sim build/cl.trace build/cl.keys
 ```
+
+The simulator target requires `TIKTOKENCXX_BUILD_BENCHMARK=ON`. The optional
+key output must be separate from the input trace, including hard links and
+symbolic links. The simulator returns 1 on failure and 2 for invalid usage.
 
 Pass `--reference file.ref` to reuse an `enwik.py` reference. The example
 uses all enwik9. Measurements used the distributed 100-document sample to

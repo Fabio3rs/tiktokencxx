@@ -1,0 +1,27 @@
+---
+Checks: >-
+  -*,
+  clang-diagnostic-*,
+  clang-analyzer-*,
+  bugprone-*,
+  cppcoreguidelines-*,
+  modernize-*,
+  performance-*,
+  readability-*,
+  -modernize-use-trailing-return-type,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity,
+  -bugprone-easily-swappable-parameters,
+  -readability-redundant-member-init,
+  -readability-convert-member-functions-to-static,
+  -cppcoreguidelines-avoid-do-while
+WarningsAsErrors: ''
+HeaderFileExtensions: ['', h, hh, hpp, hxx]
+ImplementationFileExtensions: [c, cc, cpp, cxx, cppm]
+# These filters apply to headers. The compilation database selects source files.
+HeaderFilterRegex: '.*/(include|src|modules|benchmarks|tests)/.*'
+ExcludeHeaderFilterRegex: '.*/([.]work|vendor|build[^/]*|cmake-build[^/]*|cmake)/.*'
+SystemHeaders: false
+FormatStyle: file
+CheckOptions:
+  modernize-use-using.IgnoreExternC: 'false'

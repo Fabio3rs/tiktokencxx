@@ -49,7 +49,7 @@ struct Encoding::Index {
     // The owned keys outlive every view in the table, including on Encoding copies.
     Ranks storage;
     detail::Vocabulary vocab;
-    std::array<Score, 256> single;
+    std::array<Score, detail::Vocabulary::byte_count> single;
     std::vector<Score> pairs;
     std::vector<Slot> slots;
 #if TIKTOKENCXX_USE_SSE2
@@ -79,7 +79,7 @@ struct Encoding::Index {
     std::array<std::vector<ShortSlot>, 2> short_slots;
     std::size_t max_length = 0;
 
-    explicit Index(Ranks ranks) : storage(std::move(ranks)), pairs(65536, missing) {
+    explicit Index(Ranks ranks) : storage(std::move(ranks)), pairs(detail::Vocabulary::pair_count, missing) {
         resize_slots(storage.size() * 2 + 1);
         single.fill(missing);
         for (const auto& [bytes, rank] : storage) {
@@ -87,7 +87,7 @@ struct Encoding::Index {
         }
     }
 
-    explicit Index(detail::Vocabulary data) : vocab(std::move(data)), pairs(65536, missing) {
+    explicit Index(detail::Vocabulary data) : vocab(std::move(data)), pairs(detail::Vocabulary::pair_count, missing) {
         std::array<std::size_t, 2> counts{};
         std::size_t longer = 0;
         for (std::size_t i = 1; i < vocab.offsets.size(); ++i) {
@@ -170,7 +170,7 @@ struct Encoding::Index {
                                       std::size_t* piece_hash = nullptr) {
         const auto mask = table.size() - 1;
         const auto hash = bucket(value, 0);
-        if (piece_hash) {
+        if (piece_hash != nullptr) {
             *piece_hash = hash;
         }
         auto i = hash & mask;
@@ -248,7 +248,7 @@ struct Encoding::Index {
         }
         const auto value = key.size() <= 8 ? pack(key) : 0;
         const auto hash = key_hash(key, value);
-        if (piece_hash) {
+        if (piece_hash != nullptr) {
             *piece_hash = hash;
         }
 #if TIKTOKENCXX_USE_SSE2
@@ -286,7 +286,8 @@ struct Encoding::Index {
     }
 
     void small(std::string_view text, Output out, PieceCache* cache, std::size_t piece_hash) const {
-        const bool probe = cache && text.size() >= 4 && text.size() <= 16;
+        const bool probe = cache != nullptr &&
+                           text.size() >= PieceCache::min_piece && text.size() <= PieceCache::max_piece;
         const auto tag = signature(piece_hash);
         const auto pos = piece_hash % PieceCache::capacity;
         if (probe && cache->tags[pos] == tag && cache->entries[pos].read(text, cache->input, out)) {
