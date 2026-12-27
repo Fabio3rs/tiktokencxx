@@ -80,8 +80,7 @@ std::string decode_base64(std::string_view field) {
     return bytes;
 }
 
-// The complete packed file is authenticated against a pinned digest before
-// parsing any sizes. Read little-endian words without alignment assumptions.
+// Read little-endian words without alignment assumptions.
 std::uint32_t read_word(std::string_view& data) {
     if (data.size() < 4) {
         throw std::invalid_argument("Truncated packed vocabulary");
@@ -91,6 +90,16 @@ std::uint32_t read_word(std::string_view& data) {
         value |= static_cast<std::uint32_t>(static_cast<unsigned char>(data[i])) << (i * 8);
     }
     data.remove_prefix(4);
+    return value;
+}
+
+std::string_view read_field(std::string_view& data) {
+    const auto length = read_word(data);
+    if (length > data.size()) {
+        throw std::invalid_argument("Truncated special token field");
+    }
+    const auto value = data.substr(0, length);
+    data.remove_prefix(length);
     return value;
 }
 
@@ -116,6 +125,42 @@ Vocabulary unpack(std::string_view data) {
     result.pool = data;
     return result;
 }
+}
+
+void load_specials(std::string_view name, const fs::path& path, Ranks& specials) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        throw std::runtime_error("Cannot open special tokens " + path.string());
+    }
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    auto data = buffer.view();
+    constexpr std::string_view magic = "TKCXSPL1";
+    constexpr std::size_t checksum = 2 * SHA256_DIGEST_LENGTH;
+    if (!data.starts_with(magic) || data.size() < magic.size() + checksum ||
+        sha256(data.substr(0, data.size() - checksum)) != data.substr(data.size() - checksum)) {
+        throw std::invalid_argument("Invalid special token header or SHA-256");
+    }
+    data.remove_prefix(magic.size());
+    data.remove_suffix(checksum);
+    if (read_field(data) != name) {
+        throw std::invalid_argument("Special token encoding mismatch");
+    }
+    const auto count = read_word(data);
+    for (Rank i = 0; i < count; ++i) {
+        const auto id = read_word(data);
+        const auto token = read_field(data);
+        if (token.size() < 5 || !token.starts_with("<|") || !token.ends_with("|>") ||
+            token.substr(2, token.size() - 4).find_first_of("<>|") != token.npos) {
+            throw std::invalid_argument("Invalid special token marker");
+        }
+        if (!specials.emplace(decode_utf8(token, DecodeErrors::strict), id).second) {
+            throw std::invalid_argument("Duplicate special token marker");
+        }
+    }
+    if (count == 0 || !data.empty()) {
+        throw std::invalid_argument("Invalid special token count");
+    }
 }
 
 Vocabulary load_vocabulary(std::string_view name, const fs::path& source) {

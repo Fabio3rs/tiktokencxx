@@ -1,4 +1,12 @@
 #include "vocabulary.hpp"
+#include "piece_cache.hpp"
+
+#if TIKTOKENCXX_SSE2 && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+#include <emmintrin.h>
+#define TIKTOKENCXX_USE_SSE2 1
+#else
+#define TIKTOKENCXX_USE_SSE2 0
+#endif
 
 #include <algorithm>
 #include <array>
@@ -44,6 +52,23 @@ struct Encoding::Index {
     std::array<Score, 256> single;
     std::vector<Score> pairs;
     std::vector<Slot> slots;
+#if TIKTOKENCXX_USE_SSE2
+    static constexpr std::size_t group_size = 16;
+    std::vector<unsigned char> controls;
+#endif
+
+    static unsigned char signature(std::size_t hash) {
+        // Zero marks an empty slot. The low hash bits select the starting slot.
+        return static_cast<unsigned char>((hash >> 24) | 1U);
+    }
+
+    void resize_slots(std::size_t count) {
+        slots.resize(std::bit_ceil(count));
+#if TIKTOKENCXX_USE_SSE2
+        controls.resize(slots.size() + group_size);
+#endif
+    }
+
     // Loaded vocabularies have ranks below UINT32_MAX. Custom ranks can use
     // the full range and stay in the general table.
     static constexpr Rank empty_rank = std::numeric_limits<Rank>::max();
@@ -54,8 +79,8 @@ struct Encoding::Index {
     std::array<std::vector<ShortSlot>, 2> short_slots;
     std::size_t max_length = 0;
 
-    explicit Index(Ranks ranks) : storage(std::move(ranks)), pairs(65536, missing),
-                                  slots(std::bit_ceil(storage.size() * 2 + 1)) {
+    explicit Index(Ranks ranks) : storage(std::move(ranks)), pairs(65536, missing) {
+        resize_slots(storage.size() * 2 + 1);
         single.fill(missing);
         for (const auto& [bytes, rank] : storage) {
             insert(bytes, rank);
@@ -78,7 +103,7 @@ struct Encoding::Index {
         for (std::size_t i = 0; i < counts.size(); ++i) {
             short_slots[i].resize(std::bit_ceil(counts[i] * 3 + 1));
         }
-        slots.resize(std::bit_ceil(longer + longer / 2 + 1));
+        resize_slots(longer + longer / 2 + 1);
         single.fill(missing);
         if (!vocab.direct.empty()) {
             for (std::size_t i = 0; i < single.size(); ++i) {
@@ -114,11 +139,21 @@ struct Encoding::Index {
             const auto value = short_key(bytes);
             table[short_position(table, value)] = {value, rank};
         } else if (bytes.size() <= std::numeric_limits<std::uint32_t>::max()) {
-            auto& slot = slots[position(bytes)];
+            const auto value = bytes.size() <= 8 ? pack(bytes) : 0;
+            const auto hash = key_hash(bytes, value);
+            const auto pos = position(bytes, value, hash);
+#if TIKTOKENCXX_USE_SSE2
+            controls[pos] = signature(hash);
+            // Mirror the prefix so an unaligned group can wrap around the table.
+            if (pos < group_size) {
+                controls[slots.size() + pos] = controls[pos];
+            }
+#endif
+            auto& slot = slots[pos];
             slot.size = static_cast<std::uint32_t>(bytes.size());
             slot.rank = rank;
             if (bytes.size() <= 8) {
-                slot.value = pack(bytes);
+                slot.value = value;
             } else {
                 slot.data = bytes.data();
             }
@@ -131,9 +166,14 @@ struct Encoding::Index {
         return static_cast<std::uint32_t>(pair_key(key) | (pair_key(key.substr(key.size() - 2)) << 16));
     }
 
-    static std::size_t short_position(const std::vector<ShortSlot>& table, std::uint32_t value) {
+    static std::size_t short_position(const std::vector<ShortSlot>& table, std::uint32_t value,
+                                      std::size_t* piece_hash = nullptr) {
         const auto mask = table.size() - 1;
-        auto i = bucket(value, 0) & mask;
+        const auto hash = bucket(value, 0);
+        if (piece_hash) {
+            *piece_hash = hash;
+        }
+        auto i = hash & mask;
         while (table[i].rank != empty_rank && table[i].value != value) {
             i = (i + 1) & mask;
         }
@@ -166,17 +206,19 @@ struct Encoding::Index {
         return static_cast<std::uint32_t>(product >> 32);
     }
 
-    [[gnu::always_inline]] std::size_t position(std::string_view key) const {
+    static std::size_t key_hash(std::string_view key, std::uint64_t value) {
+        return key.size() <= 8 ? bucket(value, key.size()) : std::hash<std::string_view>{}(key);
+    }
+
+    [[gnu::always_inline]] std::size_t position(std::string_view key, std::uint64_t value, std::size_t hash) const {
         const auto mask = slots.size() - 1;
+        auto i = hash & mask;
         if (key.size() <= 8) {
-            const auto value = pack(key);
-            auto i = bucket(value, key.size()) & mask;
             while (slots[i].size != 0 && (slots[i].size != key.size() || slots[i].value != value)) {
                 i = (i + 1) & mask;
             }
             return i;
         }
-        auto i = std::hash<std::string_view>{}(key) & mask;
         while (slots[i].size != 0 && (slots[i].size != key.size() ||
                std::string_view(slots[i].data, slots[i].size) != key)) {
             i = (i + 1) & mask;
@@ -184,7 +226,7 @@ struct Encoding::Index {
         return i;
     }
 
-    [[gnu::always_inline]] Score lookup(std::string_view key) const {
+    [[gnu::always_inline]] Score lookup(std::string_view key, std::size_t* piece_hash = nullptr) const {
         if (key.size() == 1) {
             return single[static_cast<unsigned char>(key.front())];
         }
@@ -193,7 +235,7 @@ struct Encoding::Index {
         }
         if (key.size() <= 4 && !short_slots[0].empty()) {
             const auto& table = short_slots[key.size() - 3];
-            const auto rank = table[short_position(table, short_key(key))].rank;
+            const auto rank = table[short_position(table, short_key(key), piece_hash)].rank;
             return rank == empty_rank ? missing : rank;
         }
         if (key.size() > max_length) {
@@ -204,11 +246,52 @@ struct Encoding::Index {
             const auto found = storage.find(key);
             return found == storage.end() ? missing : found->second;
         }
-        const auto& slot = slots[position(key)];
+        const auto value = key.size() <= 8 ? pack(key) : 0;
+        const auto hash = key_hash(key, value);
+        if (piece_hash) {
+            *piece_hash = hash;
+        }
+#if TIKTOKENCXX_USE_SSE2
+        const auto wanted = _mm_set1_epi8(std::bit_cast<char>(signature(hash)));
+        const auto mask = slots.size() - 1;
+        auto i = hash & mask;
+        for (;;) {
+            std::array<unsigned char, group_size> bytes;
+            std::copy_n(std::span(controls).subspan(i).begin(), group_size, bytes.begin());
+            const auto group = std::bit_cast<__m128i>(bytes);
+            const auto empty = static_cast<unsigned>(_mm_movemask_epi8(_mm_cmpeq_epi8(group, _mm_setzero_si128())));
+            auto matches = static_cast<unsigned>(_mm_movemask_epi8(_mm_cmpeq_epi8(group, wanted)));
+            // Linear probing ends at the first empty slot, even within a group.
+            if (empty != 0) {
+                matches &= (1U << std::countr_zero(empty)) - 1;
+            }
+            while (matches != 0) {
+                const auto offset = static_cast<std::size_t>(std::countr_zero(matches));
+                const auto& slot = slots[(i + offset) & mask];
+                if (slot.size == key.size() && (key.size() <= 8 ? slot.value == value
+                                                               : std::string_view(slot.data, slot.size) == key)) {
+                    return slot.rank;
+                }
+                matches &= matches - 1;
+            }
+            if (empty != 0) {
+                return missing;
+            }
+            i = (i + group_size) & mask;
+        }
+#else
+        const auto& slot = slots[position(key, value, hash)];
         return slot.size == 0 ? missing : slot.rank;
+#endif
     }
 
-    void small(std::string_view text, Output out) const {
+    void small(std::string_view text, Output out, PieceCache* cache, std::size_t piece_hash) const {
+        const bool probe = cache && text.size() >= 4 && text.size() <= 16;
+        const auto tag = signature(piece_hash);
+        const auto pos = piece_hash % PieceCache::capacity;
+        if (probe && cache->tags[pos] == tag && cache->entries[pos].read(text, cache->input, out)) {
+            return;
+        }
         struct Part {
             std::uint32_t start;
             Rank merged;
@@ -245,10 +328,30 @@ struct Encoding::Index {
                 parts[i].next_pair = lookup(text.substr(parts[i].start, parts[i + 2].start - parts[i].start));
             }
         }
-        for (std::size_t i = 0; i < n; ++i) {
+        const auto result = [&](std::size_t i) {
             const auto start = parts[i].start;
-            *out++ = parts[i + 1].start == start + 1
+            return parts[i + 1].start == start + 1
                 ? checked(single[static_cast<unsigned char>(text[start])]) : parts[i].merged;
+        };
+        if (probe && n <= 4) {
+            // A whole-piece miss leaves at least two ranks for cacheable pieces.
+            const auto a = result(0);
+            const auto b = result(1);
+            const auto c = n >= 3 ? result(2) : 0U;
+            const auto d = n == 4 ? result(3) : 0U;
+            *out++ = a;
+            *out++ = b;
+            if (n >= 3) {
+                *out++ = c;
+            }
+            if (n == 4) {
+                *out++ = d;
+            }
+            cache->store(pos, tag, text, n, a, b, c, d);
+            return;
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            *out++ = result(i);
         }
     }
 
@@ -332,14 +435,15 @@ std::string Encoding::decode_bytes(std::span<const Rank> tokens) const {
     return bytes;
 }
 
-void Encoding::append_piece(std::string_view piece, Output out) const {
+void Encoding::append_piece(std::string_view piece, Output out, PieceCache* cache) const {
     if (piece.empty()) {
         return;
     }
-    if (const auto rank = index_->lookup(piece); rank != missing) {
+    std::size_t piece_hash = 0;
+    if (const auto rank = index_->lookup(piece, &piece_hash); rank != missing) {
         *out++ = static_cast<Rank>(rank);
     } else if (piece.size() <= short_limit) {
-        index_->small(piece, out);
+        index_->small(piece, out, cache, piece_hash);
     } else {
         index_->large(piece, out);
     }

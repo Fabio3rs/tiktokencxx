@@ -1,10 +1,13 @@
-#include <tiktokencxx/tiktokencxx.hpp>
+#include "vocabulary.hpp"
 
 #include <stdexcept>
 
 namespace tiktokencxx {
 std::string Encoding::decode(std::span<const Rank> tokens, DecodeErrors errors) const {
-    const auto bytes = decode_bytes(tokens);
+    return detail::decode_utf8(decode_bytes(tokens), errors);
+}
+
+std::string detail::decode_utf8(std::string_view bytes, DecodeErrors errors) {
     std::string result;
     result.reserve(bytes.size());
     // Consume the maximal valid prefix of each malformed sequence, as Python

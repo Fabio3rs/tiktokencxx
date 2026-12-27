@@ -46,12 +46,17 @@ private:
     [[nodiscard]] bool has_ordinary(Rank id) const;
     struct Index;
     std::shared_ptr<const Index> index_;
-    void append_piece(std::string_view piece, std::back_insert_iterator<std::vector<Rank>> output) const;
+    struct PieceCache;
+    void append_piece(std::string_view piece, std::back_insert_iterator<std::vector<Rank>> output,
+                      PieceCache* cache = nullptr) const;
     std::map<Rank, std::string> decoder_;
     void append_ordinary(std::string_view text, std::back_insert_iterator<std::vector<Rank>> output) const;
-    friend Encoding get_encoding(std::string_view, const std::filesystem::path&);
+    friend Encoding get_encoding(std::string_view, const std::filesystem::path&, const std::filesystem::path&);
 };
 
 // An explicit source may be a single .tiktoken file or a directory.
 [[nodiscard]] Encoding get_encoding(std::string_view name, const std::filesystem::path& source = {});
+// Add markers compiled by tools/pack_special.py to this instance only.
+[[nodiscard]] Encoding get_encoding(std::string_view name, const std::filesystem::path& source,
+                                    const std::filesystem::path& specials_file);
 }

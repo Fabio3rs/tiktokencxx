@@ -12,6 +12,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(ENABLE_TESTS "Enable tests" ${PROJECT_IS_TOP_LEVEL})
 option(TIKTOKENCXX_BUILD_EXAMPLE "Build the example executable" ${PROJECT_IS_TOP_LEVEL})
 option(TIKTOKENCXX_BUILD_MODULE "Build the optional C++20 module (import tiktokencxx;)" OFF)
+option(TIKTOKENCXX_SSE2 "Filter vocabulary candidates when the target supports SSE2" ON)
+option(TIKTOKENCXX_PIECE_CACHE "Cache short BPE results within large inputs" ON)
 option(TIKTOKENCXX_ASCII "Scan unambiguous ASCII words and numbers directly" ON)
 option(TIKTOKENCXX_PCRE2_JIT "Use PCRE2 JIT when available" ON)
 option(TIKTOKENCXX_BUILD_BENCHMARK "Build the ordinary encoding benchmark" OFF)
@@ -94,6 +96,8 @@ add_library(tiktokencxx_lib STATIC src/bpe.cpp src/lib.cpp src/encoding.cpp src/
 target_include_directories(tiktokencxx_lib PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(tiktokencxx_lib PRIVATE PkgConfig::PCRE2_8 OpenSSL::Crypto)
 target_compile_definitions(tiktokencxx_lib PRIVATE
+    TIKTOKENCXX_SSE2=$<BOOL:${TIKTOKENCXX_SSE2}>
+    TIKTOKENCXX_PIECE_CACHE=$<BOOL:${TIKTOKENCXX_PIECE_CACHE}>
     TIKTOKENCXX_ASCII=$<BOOL:${TIKTOKENCXX_ASCII}>
     TIKTOKENCXX_PCRE2_JIT=$<BOOL:${TIKTOKENCXX_PCRE2_JIT}>
     PCRE2_CODE_UNIT_WIDTH=8
