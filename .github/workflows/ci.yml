@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: GCC 14 with modules
+            id: gcc
+            compiler: g++-14
+            cmake: '3.28.3'
+            modules: 'ON'
+            optimized: 'ON'
+          - name: Clang 23 with modules
+            id: clang
+            compiler: clang++
+            cmake: '4.5.1'
+            modules: 'ON'
+            optimized: 'ON'
+          - name: GCC 14 scalar fallback
+            id: scalar
+            compiler: g++-14
+            cmake: '4.5.1'
+            modules: 'OFF'
+            optimized: 'OFF'
+
+    env:
+      TIKTOKEN_VERSION: '0.14.0'
+      TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/build/vocab
+      TIKTOKENCXX_REQUIRE_GPT2: '1'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 ninja-build pkg-config libpcre2-dev libssl-dev libgtest-dev
+          python -m pip install --only-binary=:all: "cmake==${{ matrix.cmake }}" "tiktoken==$TIKTOKEN_VERSION"
+          python -m pip check
+          cmake --version
+          ctest --version
+
+      - name: Install LLVM
+        if: matrix.id == 'clang'
+        uses: Fabio3rs/llvmup@714aa914c2b635521bbb30368f83ddc9d6cc5c56 # v0.9.1
+        with:
+          version: llvmorg-23.1.2
+          profile: full
+          cache: true
+          verify: strict
+          github-token: ${{ github.token }}
+
+      - name: Check LLVM tools and formatting
+        if: matrix.id == 'clang'
+        run: |
+          for tool in clang++ clang-scan-deps clang-format; do
+            "$tool" --version | grep -F '23.1.2'
+          done
+          git ls-files -z '*.cpp' '*.hpp' '*.cppm' | xargs -0 clang-format --dry-run --Werror
+
+      - name: Restore original vocabularies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: build/vocab
+          key: vocab-${{ env.TIKTOKEN_VERSION }}-${{ hashFiles('tools/vocabularies.json') }}
+
+      - name: Prepare GPT-2 reference files
+        run: python -c 'import tiktoken; tiktoken.get_encoding("gpt2")'
+
+      - name: Configure
+        env:
+          CXX: ${{ matrix.compiler }}
+          MODULES: ${{ matrix.modules }}
+          OPTIMIZED: ${{ matrix.optimized }}
+        run: |
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER="$(command -v "$CXX")" \
+            -DPython3_EXECUTABLE="$(command -v python)" \
+            -DCMAKE_REQUIRE_FIND_PACKAGE_GTest=ON -DENABLE_TESTS=ON \
+            -DTIKTOKENCXX_BUILD_MODULE="$MODULES" -DTIKTOKENCXX_BUILD_BENCHMARK=ON \
+            -DTIKTOKENCXX_INSTALL=ON -DCMAKE_INSTALL_LIBDIR=lib \
+            -DTIKTOKENCXX_DOWNLOAD_VOCABS=ON -DTIKTOKENCXX_VOCAB_DIR="$TIKTOKEN_CACHE_DIR" \
+            -DTIKTOKENCXX_PRECOMPUTE_VOCABULARIES=ON -DTIKTOKENCXX_TEST_PYTHON=ON \
+            -DTIKTOKENCXX_SSE2="$OPTIMIZED" -DTIKTOKENCXX_PIECE_CACHE="$OPTIMIZED" \
+            -DTIKTOKENCXX_ASCII="$OPTIMIZED" -DTIKTOKENCXX_PCRE2_JIT="$OPTIMIZED"
+
+      - name: Build and test
+        run: |
+          cmake --build build/ci
+          ctest --test-dir build/ci -N > build/ci/tests.txt
+          grep -F 'EncodingTest.Cl100kOriginalVocabulary' build/ci/tests.txt
+          grep -F 'tiktokencxx.python' build/ci/tests.txt
+          grep -F 'tiktokencxx.installed' build/ci/tests.txt
+          ctest --test-dir build/ci -j2 --output-on-failure --no-tests=error
+
+      - name: Verify installed vocabularies and pkg-config consumer
+        env:
+          CXX: ${{ matrix.compiler }}
+        run: |
+          prefix="$PWD/build/stage"
+          cmake --install build/ci --prefix "$prefix"
+          python "$prefix/share/tiktokencxx/tools/download_vocabularies.py" \
+            --verify --pack -o "$prefix/share/tiktokencxx/encodings"
+          export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
+          read -ra flags <<< "$(pkg-config --static --cflags --libs tiktokencxx)"
+          "$CXX" -std=c++20 tests/smoke.cpp "${flags[@]}" -o build/pkg-consumer
+          build/pkg-consumer
+
+      - name: Save CTest diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ctest-${{ matrix.id }}
+          path: |
+            build/ci/tests.txt
+            build/ci/**/Testing/Temporary/*.log
+          if-no-files-found: ignore
+          retention-days: 7

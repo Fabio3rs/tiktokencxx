@@ -21,8 +21,6 @@ execute_process(COMMAND "${CMAKE_COMMAND}"
     "-DCMAKE_CXX_COMPILER=${test_compiler}" "-DCMAKE_CXX_FLAGS=${test_flags}"
     "-DCMAKE_BUILD_TYPE=${test_config}" "-Dtiktokencxx_DIR=${test_prefix}/${test_libdir}/cmake/tiktokencxx"
     "-DTIKTOKENCXX_BUILD_MODULE=${test_module}"
-    "-DSQLite3_INCLUDE_DIR=${test_sqlite_include}"
-    "-DSQLite3_LIBRARY=${test_sqlite_library}"
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${consumer_build}" --config "${test_config}"
     COMMAND_ERROR_IS_FATAL ANY)

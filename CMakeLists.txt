@@ -116,6 +116,11 @@ target_include_directories(tiktokencxx_lib PUBLIC
 
 if(TIKTOKENCXX_BUILD_MODULE)
     add_library(tiktokencxx_module STATIC)
+    # CMake 3.28 needs explicit usage requirements to rebuild the installed BMI.
+    target_compile_features(tiktokencxx_module PUBLIC cxx_std_20)
+    target_include_directories(tiktokencxx_module PUBLIC
+        "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
     add_library(tiktokencxx::tiktokencxx_module ALIAS tiktokencxx_module)
     target_sources(tiktokencxx_module PUBLIC
         FILE_SET CXX_MODULES BASE_DIRS modules FILES modules/tiktokencxx.cppm)

@@ -1,5 +1,7 @@
 # tiktokencxx
 
+[![CI](https://github.com/Fabio3rs/tiktokencxx/actions/workflows/ci.yml/badge.svg)](https://github.com/Fabio3rs/tiktokencxx/actions/workflows/ci.yml)
+
 A C++20 byte pair encoding (BPE) library for the seven encodings in
 [tiktoken 0.14.0](https://github.com/openai/tiktoken/tree/0.14.0).
 It uses 8-bit PCRE2 for text segmentation and reads original or precomputed
@@ -226,6 +228,40 @@ sequence, and decoding result against Python, configure with all four originals,
 CTest. The GPT-2 conversion check also needs the Python cache entries for
 `vocab.bpe` and `encoder.json` in the vocabulary directory. Unicode version
 differences between engines can affect segmentation.
+
+### Continuous integration
+
+GitHub Actions runs three Linux Release builds on pushes, pull requests and
+manual runs. GCC 14 with CMake 3.28.3 and Clang 23.1.2 with CMake 4.5.1 test
+the C++20 module and header. A third build uses GCC 14 and CMake 4.5.1 with
+modules and all four optimizations below disabled. Each job checks the installed
+CMake package, static pkg-config linking and both vocabulary formats. The
+Clang job also checks formatting. CI builds the benchmark tools without
+running timed benchmarks.
+
+To reproduce the seven-encoding comparison, run the following in a Python 3.11
+virtual environment with GoogleTest and the build dependencies installed.
+The preparation steps may download data. The comparison runs offline and
+reports the rank and case counts for each encoding.
+
+```sh
+python -m pip install --only-binary=:all: cmake==4.5.1 tiktoken==0.14.0
+export TIKTOKEN_CACHE_DIR="$PWD/build/vocab"
+python -c 'import tiktoken; tiktoken.get_encoding("gpt2")'
+cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DPython3_EXECUTABLE="$(command -v python)" \
+  -DTIKTOKENCXX_VOCAB_DIR="$TIKTOKEN_CACHE_DIR" \
+  -DTIKTOKENCXX_DOWNLOAD_VOCABS=ON -DTIKTOKENCXX_PRECOMPUTE_VOCABULARIES=ON \
+  -DTIKTOKENCXX_TEST_PYTHON=ON -DTIKTOKENCXX_BUILD_MODULE=ON
+cmake --build build/ci
+TIKTOKENCXX_REQUIRE_GPT2=1 ctest --test-dir build/ci -V --no-tests=error
+```
+
+With `TIKTOKENCXX_REQUIRE_GPT2=1`, missing GPT-2 cache entries fail the
+comparison. Local runs without this setting skip GPT-2 when its files are
+unavailable.
+
+### Performance options
 
 | CMake option (default `ON`) | Effect |
 |---|---|

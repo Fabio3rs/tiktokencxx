@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 import tiktoken
 
@@ -63,6 +64,7 @@ def compare(driver, directory, name, fixture, packed):
     if packed:
         subprocess.run([driver, name, packed, fixture], check=True)
     print(name, len(enc._mergeable_ranks), "ranks,", len(cases), "cases", flush=True)
+    return len(enc._mergeable_ranks), len(cases)
 
 
 def compare_specials(driver, directory, packed, cache):
@@ -108,7 +110,9 @@ def main(driver, directory, packed=None):
     print("tiktoken", tiktoken.__version__, flush=True)
     if tiktoken.__version__ != "0.14.0":
         raise RuntimeError("Install tiktoken==0.14.0 for the pinned comparison")
-    with tempfile.TemporaryDirectory() as tmp:
+    # The pinned loader calls read_file only on a cache miss or a bad digest.
+    offline = patch("tiktoken.load.read_file", side_effect=RuntimeError("Missing reference cache entry"))
+    with tempfile.TemporaryDirectory() as tmp, offline:
         cache = Path(tmp)
         os.environ["TIKTOKEN_CACHE_DIR"] = tmp
         for stem in ("r50k_base", "p50k_base", "cl100k_base", "o200k_base"):
@@ -122,6 +126,8 @@ def main(driver, directory, packed=None):
             for key in gpt2:
                 shutil.copyfile(Path(directory) / key, cache / key)
             names.append("gpt2")
+        elif os.environ.get("TIKTOKENCXX_REQUIRE_GPT2") == "1":
+            raise RuntimeError("GPT-2 comparison requires cached vocab.bpe and encoder.json")
         if packed:
             tampered = cache / "cl100k_base.tiktokenbin"
             tampered.write_bytes((Path(packed) / tampered.name).read_bytes()[:-1])
@@ -130,8 +136,17 @@ def main(driver, directory, packed=None):
             if result.returncode == 0 or b"Unexpected SHA-256" not in result.stderr:
                 raise AssertionError("Truncated packed vocabulary was not rejected by digest")
         compare_specials(driver, directory, packed, cache)
+        results = {}
         for name in names:
-            compare(driver, directory, name, cache / "cases.bin", packed)
+            results[name] = compare(driver, directory, name, cache / "cases.bin", packed)
+
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as out:
+            formats = "original and packed" if packed else "original"
+            print(f"### tiktoken {tiktoken.__version__} comparison ({formats})\n", file=out)
+            print("| Encoding | Ranks | Cases |\n|---|---:|---:|", file=out)
+            for name, (ranks, cases) in results.items():
+                print(f"| `{name}` | {ranks} | {cases} |", file=out)
 
 
 if __name__ == "__main__":
