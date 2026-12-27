@@ -29,6 +29,8 @@ that directory to the executable as well.
 
 Load an encoding once and reuse it across calls.
 
+### Using the C++ header
+
 ```cpp
 #include <tiktokencxx/tiktokencxx.hpp>
 
@@ -37,6 +39,32 @@ int main() {
     const auto ids = enc.encode("hello world"); // 15339, 1917
     const auto special = enc.encode("<|endoftext|>", {.allow_all = true}); // 100257
     return enc.decode(ids) == "hello world" && special.size() == 1 ? 0 : 1;
+}
+```
+
+### Using the C++20 module
+
+Build with `-DTIKTOKENCXX_BUILD_MODULE=ON` and link
+[`tiktokencxx::tiktokencxx_module`](#install-and-link). This example prints
+the token IDs and checks that they decode to the original text.
+
+```cpp
+#include <filesystem>
+#include <iostream>
+#include <span>
+#include <string>
+#include <vector>
+
+import tiktokencxx;
+
+int main() {
+    const auto enc = tiktokencxx::get_encoding("cl100k_base", "build/data/encodings");
+    const auto ids = enc.encode_ordinary("hello world");
+    for (const auto id : ids) {
+        std::cout << id << ' ';
+    }
+    std::cout << '\n';
+    return enc.decode(ids) == "hello world" ? 0 : 1;
 }
 ```
 
