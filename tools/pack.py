@@ -4,6 +4,7 @@ import base64
 import hashlib
 from pathlib import Path
 import struct
+import tempfile
 
 
 def pack(source, digest):
@@ -33,12 +34,27 @@ def pack(source, digest):
             + struct.pack(f"<{len(direct)}I", *direct) + pool)
 
 
+def write_verified(path, data, digest):
+    if digest and hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"Unexpected SHA-256 for {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("sha256")
+    parser.add_argument("--packed-sha256")
     args = parser.parse_args()
     data = pack(args.source.read_bytes(), args.sha256)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_bytes(data)
+    write_verified(args.output, data, args.packed_sha256)

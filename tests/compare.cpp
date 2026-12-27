@@ -21,13 +21,26 @@ std::string read_bytes(std::istream& input) {
 
 // Read length-prefixed binary cases from compare.py, including NUL and CRLF.
 int main(int argc, char** argv) {
-    if (argc != 4) {
+    if (argc != 4 && argc != 5) {
         return 2;
     }
     try {
-        std::array<char*, 4> args{};
-        std::copy_n(argv, args.size(), args.begin());
-        const auto encoding = tiktokencxx::get_encoding(args[1], args[2]);
+        std::array<char*, 5> args{};
+        std::copy_n(argv, argc, args.begin());
+        const auto encoding = args[4] ? tiktokencxx::get_encoding(args[1], args[2], args[4])
+                                      : tiktokencxx::get_encoding(args[1], args[2]);
+        if (args[4]) {
+            try {
+                static_cast<void>(encoding.encode("<|user|>"));
+                return 1;
+            } catch (const std::invalid_argument&) {
+                // Registered markers need explicit permission.
+            }
+            if (encoding.encode("<|user|>", {.allowed = {"<|user|>"}}) !=
+                std::vector<tiktokencxx::Rank>{100264}) {
+                return 1;
+            }
+        }
         std::ifstream input(args[3], std::ios::binary);
         input.exceptions(std::ios::badbit | std::ios::failbit);
         std::size_t count{};

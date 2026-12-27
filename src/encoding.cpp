@@ -1,6 +1,8 @@
 #include <tiktokencxx/tiktokencxx.hpp>
 #include "ascii.hpp"
 #include "patterns.hpp"
+#include "piece_cache.hpp"
+#include "vocabulary.hpp"
 
 #include <pcre2.h>
 
@@ -51,6 +53,11 @@ struct Encoding::Rules {
 };
 
 Encoding get_encoding(std::string_view name, const std::filesystem::path& source) {
+    return get_encoding(name, source, {});
+}
+
+Encoding get_encoding(std::string_view name, const std::filesystem::path& source,
+                      const std::filesystem::path& specials_file) {
     auto vocab = name;
     std::string_view pattern;
     Ranks specials;
@@ -77,6 +84,9 @@ Encoding get_encoding(std::string_view name, const std::filesystem::path& source
         throw std::invalid_argument("Unknown encoding " + std::string(name));
     }
 
+    if (!specials_file.empty()) {
+        detail::load_specials(name, specials_file, specials);
+    }
     Encoding encoding(vocab, source);
     for (const auto& [token, id] : specials) {
         // Harmony defines two names for 200018. Use the spelling decoded by 0.14.0.
@@ -97,6 +107,13 @@ void Encoding::append_ordinary(std::string_view text, std::back_insert_iterator<
     if (text.empty()) {
         return;
     }
+    std::unique_ptr<PieceCache> cache;
+#if TIKTOKENCXX_PIECE_CACHE
+    if (text.size() >= PieceCache::min_text && text.size() <= UINT32_MAX) {
+        cache = std::make_unique<PieceCache>();
+        cache->input = text;
+    }
+#endif
     auto* code = rules_->pattern.get();
     Match match(pcre2_match_data_create_from_pattern(code, nullptr), pcre2_match_data_free);
     if (!match) {
@@ -110,7 +127,7 @@ void Encoding::append_ordinary(std::string_view text, std::back_insert_iterator<
 #if TIKTOKENCXX_ASCII
         if (offset != 0) {
             if (const auto length = ascii.prefix(text.substr(offset))) {
-                append_piece(text.substr(offset, length), output);
+                append_piece(text.substr(offset, length), output, cache.get());
                 offset += length;
                 continue;
             }
@@ -137,7 +154,7 @@ void Encoding::append_ordinary(std::string_view text, std::back_insert_iterator<
         if (bounds[0] != offset || bounds[1] <= offset) {
             throw std::runtime_error("Invalid PCRE2 match boundaries");
         }
-        append_piece(text.substr(offset, bounds[1] - offset), output);
+        append_piece(text.substr(offset, bounds[1] - offset), output, cache.get());
         offset = bounds[1];
     }
 }

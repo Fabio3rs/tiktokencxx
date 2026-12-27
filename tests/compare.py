@@ -1,5 +1,6 @@
 """Compare the C++ implementation with tiktoken 0.14.0 using local files."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import random
@@ -23,6 +24,14 @@ def corpus():
     for n in (1, 2, 3, 31, 32, 33, 63, 64, 65):
         for suffix in ("É", "中", "१२", "'ll", "'ſ", "AbC", "a\u0301", "🙂", "\r\n"):
             yield "prefix " + "A" * n + "b" * n + suffix + " 1234567" + suffix
+    # Exercise cache hits, evictions and boundaries between independent subjects.
+    block = " tokenização abcdefghijk unrepeatable zzzxxxxzzzz 🙂" * 400
+    yield block + "<|endoftext|>" + block
+    for size in (16383, 16384, 16385):
+        yield (" xyzzy" * 2800)[:size]
+    rng = random.Random(20261226)
+    words = ["".join(rng.choices("abcdefghijklmnopqrstuvwxyz", k=7)) for _ in range(5000)]
+    yield " ".join(words + words[::-1])
     rng = random.Random(20261226)
     alphabet = list("aAzZ09_!.// '-\t\r\n\0ãçßİΣπア你نก४🙂\u200d\u0301\u00a0") + [
         "'ll", "'RE", "'s", "\r\n", "   ", "<|endoftext|>", "<|fim_prefix|>", "<|start|>"
@@ -56,6 +65,45 @@ def compare(driver, directory, name, fixture, packed):
     print(name, len(enc._mergeable_ranks), "ranks,", len(cases), "cases", flush=True)
 
 
+def compare_specials(driver, directory, packed, cache):
+    base = tiktoken.get_encoding("cl100k_base")
+    markers = {"<|user|>": 100264, "<|ação|>": 100265}
+    custom = tiktoken.Encoding("custom", pat_str=base._pat_str, mergeable_ranks=base._mergeable_ranks,
+                               special_tokens={**base._special_tokens, **markers})
+    fixture = cache / "custom.bin"
+    text = "Olá<|user|><|ação|>!<|endoftext|><|unknown|>"
+    with fixture.open("wb") as out:
+        out.write(b"0 2 ")
+        for mode, ids in [(b"o", base.encode_ordinary(text)), (b"a", custom.encode(text, allowed_special="all"))]:
+            out.write(mode + field(text.encode()) + f"{len(ids)} ".encode())
+            out.write(" ".join(map(str, ids)).encode() + b" " + field(text.encode()) * 2)
+
+    source = cache / "markers.json"
+    binary = cache / "markers.tkspecial"
+    tool = Path(__file__).resolve().parents[1] / "tools" / "pack_special.py"
+
+    def compile_table(tokens):
+        source.write_text(json.dumps({"encoding": base.name, "special_tokens": tokens}), encoding="utf-8")
+        subprocess.run([sys.executable, tool, source, binary], check=True)
+
+    def reject(name, message):
+        result = subprocess.run([driver, name, packed or directory, fixture, binary], capture_output=True)
+        if result.returncode != 1 or message not in result.stderr:
+            raise AssertionError((name, message, result.stderr))
+
+    compile_table(markers)
+    for path in filter(None, [directory, packed]):
+        subprocess.run([driver, base.name, path, fixture, binary], check=True)
+    reject("o200k_base", b"encoding mismatch")
+    binary.write_bytes(binary.read_bytes()[:-1])
+    reject(base.name, b"SHA-256")
+    compile_table({"<|endoftext|>": 100264})
+    reject(base.name, b"Duplicate special token")
+    for rank in (42, 100257):
+        compile_table({"<|user|>": rank})
+        reject(base.name, b"ID collision")
+
+
 def main(driver, directory, packed=None):
     print("tiktoken", tiktoken.__version__, flush=True)
     if tiktoken.__version__ != "0.14.0":
@@ -81,6 +129,7 @@ def main(driver, directory, packed=None):
                                     capture_output=True)
             if result.returncode == 0 or b"Unexpected SHA-256" not in result.stderr:
                 raise AssertionError("Truncated packed vocabulary was not rejected by digest")
+        compare_specials(driver, directory, packed, cache)
         for name in names:
             compare(driver, directory, name, cache / "cases.bin", packed)
 

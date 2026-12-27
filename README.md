@@ -1,8 +1,33 @@
 # tiktokencxx
 
-Biblioteca C++20 para tokenização BPE com os padrões do tiktoken 0.14.0,
-PCRE2 de 8 bits e vocabulários originais. A biblioteca funciona offline.
-Carregue o encoding uma vez e reutilize a instância.
+A C++20 byte pair encoding (BPE) library for the seven encodings in
+[tiktoken 0.14.0](https://github.com/openai/tiktoken/tree/0.14.0).
+It uses 8-bit PCRE2 for text segmentation and reads original or precomputed
+vocabularies. Once the files are in place, tokenization runs offline without Python.
+
+> [!IMPORTANT]
+> I built this library with help from artificial intelligence for use in my
+> own projects. Please review the code and test it with your application's
+> inputs before using it in any setting.
+
+## Quick start
+
+You need a C++20 compiler, CMake 3.28 or newer, pkg-config, and the development
+files for PCRE2 with Unicode support and OpenSSL Crypto. These examples use
+Ninja and a POSIX shell. Run them from the repository root.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DTIKTOKENCXX_DOWNLOAD_VOCABS=ON
+cmake --build build
+printf 'hello world' | build/tiktokencxx cl100k_base build/data/encodings
+```
+
+The example prints `15339 1917`. For an offline build, replace the download
+option with `-DTIKTOKENCXX_VOCAB_DIR=/absolute/path/to/encodings` and pass
+that directory to the executable as well.
+
+Load an encoding once and reuse it across calls.
 
 ```cpp
 #include <tiktokencxx/tiktokencxx.hpp>
@@ -15,111 +40,178 @@ int main() {
 }
 ```
 
-| Encoding | Arquivo original |
+## Choose a vocabulary
+
+| Encoding names | Original vocabulary |
 |---|---|
 | `gpt2`, `r50k_base` | `r50k_base.tiktoken` |
 | `p50k_base`, `p50k_edit` | `p50k_base.tiktoken` |
 | `cl100k_base` | `cl100k_base.tiktoken` |
 | `o200k_base`, `o200k_harmony` | `o200k_base.tiktoken` |
 
-O segundo argumento de `get_encoding` aceita um arquivo ou diretório, inclusive
-um cache do Python com nomes derivados das URLs. Sem argumento, a busca usa
-`TIKTOKEN_CACHE_DIR`, depois `DATA_GYM_CACHE_DIR` e, na ausência das duas,
-`data-gym-cache` no diretório temporário. Uma variável vazia desativa o cache.
-Se não encontrar a entrada, procura em `share/tiktokencxx/encodings` no prefixo
-configurado. Se mudar o prefixo durante a instalação, informe o diretório
-explicitamente. O carregador verifica o SHA-256 antes de ler os ranks.
+Encodings can share ordinary tokens while assigning different special tokens.
+The second argument to `get_encoding` controls where the library looks.
 
-- `encode` exige UTF-8 válido e rejeita especiais conhecidos por padrão.
-  Use `{.allowed = {"<|endoftext|>"}}` para autorizar marcadores específicos.
-  Um conjunto explícito em `SpecialTokens::disallowed` substitui a rejeição
-  padrão e tem precedência sobre as permissões.
-- `encode_ordinary` trata todos os marcadores como texto comum.
-- `decode_bytes` preserva os bytes. `decode` substitui sequências inválidas
-  por U+FFFD ou lança `std::invalid_argument` com `DecodeErrors::strict`.
-  IDs desconhecidos lançam `std::out_of_range`.
-- `Encoding(Ranks)` continua disponível para vocabulários próprios com
-  `encode_single_piece`, `decode_bytes` e `decode`. O chamador fornece a segmentação.
+- **File** — Pass the exact `.tiktoken` or `.tiktokenbin` path to select a format.
+- **Directory** — The loader prefers the binary, then the original, then the
+  Python cache entry named after the SHA-1 digest of the download URL.
+- **Omitted or `{}`** — The loader checks the Python cache first, then
+  `share/tiktokencxx/encodings` under the configured install prefix, preferring
+  the binary there. It checks the SHA-256 digest before reading ranks.
 
-## Compilação e comparação
+The first defined variable among `TIKTOKEN_CACHE_DIR` and `DATA_GYM_CACHE_DIR`
+selects the Python cache. An empty value disables it. If neither is set, the
+default is `data-gym-cache` in the system temporary directory.
 
-Instale CMake 3.28+, pkg-config, PCRE2 com Unicode e OpenSSL com os cabeçalhos
-de desenvolvimento. O download é opcional. Para usar arquivos locais, substitua
-`-DTIKTOKENCXX_DOWNLOAD_VOCABS=ON` por `-DTIKTOKENCXX_VOCAB_DIR=/caminho/absoluto`.
-Por padrão o CMake usa `data/encodings` dentro do diretório de compilação.
-Os arquivos originais disponíveis na configuração são instalados com a biblioteca.
+### Download or pack selected vocabularies
+
+The standalone utility uses the Python 3 standard library. It accepts all seven
+encoding names, deduplicates shared files, and writes to `build/data/encodings`
+relative to the current directory. Use `-o` or `--output` to change the destination.
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTIKTOKENCXX_DOWNLOAD_VOCABS=ON
-cmake --build build
-printf 'Olá, mundo!' | build/tiktokencxx cl100k_base build/data/encodings
-ctest --test-dir build --output-on-failure
-cmake --install build --prefix "$PWD/build/prefix"
+python3 tools/download_vocabularies.py cl100k_base o200k_base
+python3 tools/download_vocabularies.py --all --pack
+python3 tools/download_vocabularies.py --verify --pack
+python3 tools/download_vocabularies.py --offline gpt2 --pack -o build/local
 ```
 
-Com os quatro arquivos locais e Python com `tiktoken==0.14.0`, habilite
-`-DTIKTOKENCXX_TEST_PYTHON=ON` para comparar cada rank, os IDs gerados e a
-decodificação. O teste inclui o conversor GPT-2 do Python quando as entradas
-de cache de `vocab.bpe` e `encoder.json` também estão no diretório.
-GoogleTest habilita testes unitários adicionais. O módulo C++20 é opcional
-com `-DTIKTOKENCXX_BUILD_MODULE=ON` e requer compilador e gerador compatíveis.
+- `--pack` writes binaries alongside the originals.
+- `--verify` checks the destination without writing files or accessing the
+  network. It checks all originals by default. Add `--pack` to check binaries too.
+- `--offline` uses only the destination and the Python cache. It fails if it
+  cannot find a valid original.
 
-## Desempenho
+CMake and the script share `tools/vocabularies.json`. Both check the destination
+and the read-only Python cache before downloading. They skip invalid cache
+entries and verify a replacement's SHA-256 digest before overwriting a corrupt
+original. Packed files have separate digests.
 
-A biblioteca consulta diretamente tokens de um e dois bytes. Nos vocabulários
-oficiais, duas tabelas hash separam as chaves de três e quatro bytes. Cada
-entrada guarda a chave completa e o rank em oito bytes. A tabela geral compara
-chaves de até oito bytes como um inteiro de 64 bits mais o comprimento.
-Ela também atende às chaves de três e quatro bytes dos vocabulários
-personalizados, que podem usar qualquer rank de 32 bits. Para chaves maiores
-que oito bytes, a biblioteca compara todos os bytes.
-O BPE reaproveita o rank dos merges em fragmentos de até 64 bytes e usa
-uma fila de prioridade nos maiores. O scanner ASCII cobre palavras, números,
-pontuação e espaços com limites inequívocos. O PCRE2 processa o primeiro
-fragmento, valida o UTF-8 e resolve os casos ambíguos e Unicode.
-Desative essas duas otimizações de segmentação com
-`-DTIKTOKENCXX_ASCII=OFF -DTIKTOKENCXX_PCRE2_JIT=OFF`.
-Diferenças de versão Unicode ainda podem afetar a segmentação.
+## Install and link
 
-Para converter os originais disponíveis em arquivos `.tiktokenbin` durante
-a compilação, habilite `-DTIKTOKENCXX_PRECOMPUTE_VOCABULARIES=ON`. O conversor
-usa Python 3 e a biblioteca padrão. O exemplo usa GCC 14 e arquivos locais.
+Both vocabulary options below default to `OFF` and work independently.
+`TIKTOKENCXX_DOWNLOAD_VOCABS` fetches all four originals at configure time
+using CMake alone. `TIKTOKENCXX_PRECOMPUTE_VOCABULARIES` uses Python 3 at
+build time to pack the originals present at configuration into `<build>/packed`.
+
+This example installs the static library, C++20 module, and both vocabulary
+formats in a local SDK. Use a compiler and generator with C++20 module support,
+such as GCC 14 and Ninja.
 
 ```sh
-cmake -S . -B build/gcc14 -G Ninja -DCMAKE_CXX_COMPILER=g++-14 \
-  -DCMAKE_BUILD_TYPE=Release -DTIKTOKENCXX_BUILD_MODULE=ON \
-  -DTIKTOKENCXX_VOCAB_DIR="$PWD/build/vocab" \
+cmake -S . -B build/sdk -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$HOME/.local/sdk" \
+  -DTIKTOKENCXX_BUILD_MODULE=ON \
+  -DTIKTOKENCXX_DOWNLOAD_VOCABS=ON \
   -DTIKTOKENCXX_PRECOMPUTE_VOCABULARIES=ON
-cmake --build build/gcc14
-printf 'Olá, mundo!' | build/gcc14/tiktokencxx cl100k_base build/gcc14/packed
+cmake --build build/sdk
+cmake --install build/sdk
 ```
 
-Em um diretório explícito ou no diretório de instalação, um arquivo binário
-existente tem prioridade. Para forçar o original, informe o caminho completo
-do arquivo `.tiktoken`. Ambos os formatos são verificados por SHA-256 e
-funcionam sem Python em tempo de execução.
+The installer copies available originals and CMake-generated binaries to
+`share/tiktokencxx/encodings` and the Python utilities and catalog to
+`share/tiktokencxx/tools`. If you change the prefix at install time with
+`cmake --install ... --prefix`, pass the relocated vocabulary directory
+explicitly. The runtime fallback path is fixed at configure time.
 
-Consulte o [benchmark enwik9](benchmarks/README.md) e o
-[plano de validação e otimização](docs/plano-tokenizacao.md).
-
-## Consumer
-
-Pass the install prefix in `CMAKE_PREFIX_PATH` when configuring the consumer.
+Configure your application with `-DCMAKE_PREFIX_PATH="$HOME/.local/sdk"`.
+For `#include <tiktokencxx/tiktokencxx.hpp>`, link the static library.
 
 ```cmake
 find_package(tiktokencxx 0.1 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE tiktokencxx::tiktokencxx)
 ```
 
-For `import tiktokencxx;`, use the following in a CMake 3.28+ consumer.
+For `import tiktokencxx;`, request the module component in CMake 3.28 or newer.
 
 ```cmake
 find_package(tiktokencxx 0.1 CONFIG REQUIRED COMPONENTS module)
 target_link_libraries(app PRIVATE tiktokencxx::tiktokencxx_module)
 ```
 
-Both targets are also available with `add_subdirectory` when their respective
-features are enabled. The module source is installed even in a header-only
-consumer workflow. Use `pkg-config --static --cflags --libs tiktokencxx` for the static
-library and `pkg-config --variable=cxx_module_tiktokencxx tiktokencxx` to
-locate the module source.
+Both targets also work with `add_subdirectory` when enabled. The installer
+includes the module source even when the module target is disabled.
+
+```sh
+pkg-config --static --cflags --libs tiktokencxx
+pkg-config --variable=cxx_module_tiktokencxx tiktokencxx
+```
+
+## Text, bytes, and special tokens
+
+| Method | Behavior |
+|---|---|
+| `encode(text)` | Requires valid UTF-8. Rejects known special markers by default. |
+| `encode_ordinary(text)` | Requires valid UTF-8. Treats every marker as ordinary text. |
+| `encode_single_piece(bytes)` | Runs BPE on one pre-segmented byte sequence. |
+| `decode_bytes(ids)` | Concatenates the exact token bytes. |
+| `decode(ids)` | Replaces invalid UTF-8 with U+FFFD. Pass `tiktokencxx::DecodeErrors::strict` to throw `std::invalid_argument` instead. |
+
+Both decoders throw `std::out_of_range` for unknown IDs. For a custom
+`Encoding(Ranks)`, supply your own segmentation and use `encode_single_piece`
+and the two decoders.
+
+Use `{.allowed = {"<|endoftext|>"}}` to allow specific markers. An explicit
+`SpecialTokens::disallowed` set replaces the default rejection policy and
+takes precedence over permissions. For arbitrary user input, use `encode_ordinary`
+when markers should remain literal text.
+
+### Register custom markers
+
+Save this example as `chat.json`. Choose IDs that your model understands.
+Registering an ID locally leaves the BPE merges unchanged and cannot teach
+the model what a marker means.
+
+```json
+{"encoding": "cl100k_base", "special_tokens": {"<|user|>": 100264}}
+```
+
+```sh
+python3 tools/pack_special.py chat.json chat.tkspecial
+```
+
+Ship `chat.tkspecial` with your application. The third argument registers its
+markers only on the returned instance. Use `{}` for default vocabulary lookup
+or specify a file or directory.
+
+```cpp
+const auto chat = tiktokencxx::get_encoding("cl100k_base", {}, "chat.tkspecial");
+const auto ids = chat.encode("<|user|>", {.allowed = {"<|user|>"}}); // 100264
+const auto marker = chat.decode(ids); // "<|user|>"
+const auto text = chat.encode_ordinary("<|user|>"); // 27, 91, 882, 91, 29
+```
+
+Version 1 accepts `<|name|>` markers with a nonempty UTF-8 name containing
+none of `<`, `>`, or `|`. IDs must be unique unsigned 32-bit integers. The loader
+checks the encoding and rejects conflicts with existing marker names or IDs.
+The default special-token policy applies to new markers too.
+
+## Tests and performance
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+GoogleTest enables additional unit tests. To compare every rank, encoded ID
+sequence, and decoding result against Python, configure with all four originals,
+`tiktoken==0.14.0` and `-DTIKTOKENCXX_TEST_PYTHON=ON`, then rebuild and run
+CTest. The GPT-2 conversion check also needs the Python cache entries for
+`vocab.bpe` and `encoder.json` in the vocabulary directory. Unicode version
+differences between engines can affect segmentation.
+
+| CMake option (default `ON`) | Effect |
+|---|---|
+| `TIKTOKENCXX_ASCII` | Scan unambiguous ASCII pieces directly. |
+| `TIKTOKENCXX_PCRE2_JIT` | Use PCRE2 JIT when available. |
+| `TIKTOKENCXX_SSE2` | Filter vocabulary candidates on SSE2 targets. ARM and other targets without SSE2 use scalar lookup automatically. |
+| `TIKTOKENCXX_PIECE_CACHE` | Reuse short BPE results within a large ordinary text segment, independently of SSE2. |
+
+See the [tokenization and validation guide](docs/tokenization.md) for the
+algorithm, binary layouts, and optimization proposals. The
+[benchmark report](benchmarks/README.md) explains how to reproduce the
+enwik9 comparison and interpret the measurements.
+
+## License
+
+The library uses the [MIT License](LICENSE). Review the
+[third-party notices](THIRD_PARTY_NOTICES.md) before redistributing vocabulary files.
