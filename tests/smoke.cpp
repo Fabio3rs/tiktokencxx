@@ -1,8 +1,8 @@
-#include <memory>
 #include <filesystem>
-#include <stdexcept>
 #include <map>
+#include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -13,15 +13,18 @@ import tiktokencxx;
 #endif
 
 int main() {
-    const tiktokencxx::Ranks ranks{{"a", 0}, {"b", 1}, {"c", 2}, {"bc", 3}, {"ab", 4}};
+    const tiktokencxx::Ranks ranks{
+        {"a", 0}, {"b", 1}, {"c", 2}, {"bc", 3}, {"ab", 4}};
     const tiktokencxx::Encoding encoding(ranks);
     try {
         static_cast<void>(tiktokencxx::get_encoding("invalid"));
         return 1;
-    } catch (const std::invalid_argument&) {
+    } catch (const std::invalid_argument &) {
         // Exercise the text API and its static link dependencies.
     }
     const auto tokens = encoding.encode_single_piece("abc");
-    return tokens == std::vector<tiktokencxx::Rank>{0, 3} && encoding.decode_bytes(tokens) == "abc"
-        ? 0 : 1;
+    return tokens == std::vector<tiktokencxx::Rank>{0, 3} &&
+                   encoding.decode_bytes(tokens) == "abc"
+               ? 0
+               : 1;
 }

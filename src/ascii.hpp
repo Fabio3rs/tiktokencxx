@@ -7,11 +7,12 @@ namespace tiktokencxx::detail {
 enum class Family { gpt, cl, o };
 
 class Ascii {
-public:
+  public:
     explicit Ascii(Family family) : family_(family) {}
 
     // Return zero whenever PCRE2 needs to decide the boundary. For example,
-    // a non-ASCII character can extend a word, number or case-insensitive suffix.
+    // a non-ASCII character can extend a word, number or case-insensitive
+    // suffix.
     std::size_t prefix(std::string_view text) const {
         const auto start = text.front() == ' ' ? 1U : 0U;
         if (text.size() == start) {
@@ -23,7 +24,9 @@ public:
             if (start && family_ != Family::gpt) {
                 return start;
             }
-            const auto limit = family_ == Family::gpt ? word.size() : std::min(word.size(), std::size_t{3});
+            const auto limit = family_ == Family::gpt
+                                   ? word.size()
+                                   : std::min(word.size(), std::size_t{3});
             std::size_t n = 1;
             while (n < limit && digit(word[n])) {
                 ++n;
@@ -37,19 +40,25 @@ public:
             if (space(first)) {
                 return whitespace(text);
             }
-            // Contractions and optional non-letter prefixes have priority over punctuation.
-            if (!start && (first == '\'' || (family_ != Family::gpt && text.size() > 1 && letter(text[1])))) {
+            // Contractions and optional non-letter prefixes have priority over
+            // punctuation.
+            if (!start &&
+                (first == '\'' || (family_ != Family::gpt && text.size() > 1 &&
+                                   letter(text[1])))) {
                 return 0;
             }
             std::size_t end = start + 1;
-            while (end < text.size() && !letter(text[end]) && !digit(text[end]) && !space(text[end])) {
+            while (end < text.size() && !letter(text[end]) &&
+                   !digit(text[end]) && !space(text[end])) {
                 if (high(text[end])) {
                     return 0;
                 }
                 ++end;
             }
             if (family_ != Family::gpt) {
-                while (end < text.size() && (newline(text[end]) || (family_ == Family::o && text[end] == '/'))) {
+                while (end < text.size() &&
+                       (newline(text[end]) ||
+                        (family_ == Family::o && text[end] == '/'))) {
                     ++end;
                 }
             }
@@ -68,13 +77,14 @@ public:
                 ++n;
             }
         }
-        if (n < word.size() && (high(word[n]) || (family_ == Family::o && word[n] == '\''))) {
+        if (n < word.size() &&
+            (high(word[n]) || (family_ == Family::o && word[n] == '\''))) {
             return 0;
         }
         return start + n;
     }
 
-private:
+  private:
     Family family_;
     static bool upper(char c) { return c >= 'A' && c <= 'Z'; }
     static bool lower(char c) { return c >= 'a' && c <= 'z'; }
@@ -101,7 +111,8 @@ private:
             return last_break;
         }
         // A single tab or vertical space can be the prefix of the next word.
-        if (n == 1 && family_ != Family::gpt && n < text.size() && letter(text[n])) {
+        if (n == 1 && family_ != Family::gpt && n < text.size() &&
+            letter(text[n])) {
             return 0;
         }
         return n == text.size() || n == 1 ? n : n - 1;
@@ -109,4 +120,4 @@ private:
 
     static bool high(char c) { return static_cast<unsigned char>(c) >= 128; }
 };
-}
+} // namespace tiktokencxx::detail

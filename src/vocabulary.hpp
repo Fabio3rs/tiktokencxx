@@ -14,10 +14,13 @@ struct Vocabulary {
         if (offsets.empty() || id >= offsets.size() - 1) {
             return {};
         }
-        return std::string_view(pool).substr(offsets[id], offsets[id + 1] - offsets[id]);
+        return std::string_view(pool).substr(offsets[id],
+                                             offsets[id + 1] - offsets[id]);
     }
 };
 std::string decode_utf8(std::string_view bytes, DecodeErrors errors);
-void load_specials(std::string_view name, const std::filesystem::path& path, Ranks& specials);
-Vocabulary load_vocabulary(std::string_view name, const std::filesystem::path& source);
-}
+void load_specials(std::string_view name, const std::filesystem::path &path,
+                   Ranks &specials);
+Vocabulary load_vocabulary(std::string_view name,
+                           const std::filesystem::path &source);
+} // namespace tiktokencxx::detail

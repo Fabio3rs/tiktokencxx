@@ -27,14 +27,16 @@ struct Row {
 static_assert(sizeof(Row) == 8 && std::endian::native == std::endian::little);
 
 template <class T>
-void save(const std::string &source, const std::string &path, unsigned char tag, const std::vector<T> &data) {
+void save(const std::string &source, const std::string &path, unsigned char tag,
+          const std::vector<T> &data) {
     std::ifstream input(source, std::ios::binary);
     input.exceptions(std::ios::badbit | std::ios::failbit);
     std::ofstream out(path, std::ios::binary);
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out << input.rdbuf();
     out.put(static_cast<char>(tag));
-    out.write(reinterpret_cast<const char *>(data.data()), data.size() * sizeof(T));
+    out.write(reinterpret_cast<const char *>(data.data()),
+              data.size() * sizeof(T));
     out.close();
 }
 
@@ -45,10 +47,12 @@ std::vector<Key> read_keys(const std::string &path) {
     input.read(magic.data(), magic.size());
     Id n{};
     input.read(reinterpret_cast<char *>(&n), 4);
-    if (std::string_view(magic.data(), magic.size()) != "TKCXEXP1" || n == 0 || n > mask) {
+    if (std::string_view(magic.data(), magic.size()) != "TKCXEXP1" || n == 0 ||
+        n > mask) {
         throw std::runtime_error("Expected experimental vocabulary");
     }
-    // The final offset gives the length of the byte pool following the direct tables.
+    // The final offset gives the length of the byte pool following the direct
+    // tables.
     constexpr std::streamoff header_size = 44;
     constexpr std::streamoff direct_bytes = 4L * (256 + 65536);
     input.seekg(header_size + static_cast<std::streamoff>(sizeof(Id)) * n);
@@ -74,7 +78,8 @@ std::vector<Key> read_keys(const std::string &path) {
     return keys;
 }
 
-void by_row(const std::vector<Key> &keys, const std::string &source, const std::string &path, Id budget) {
+void by_row(const std::vector<Key> &keys, const std::string &source,
+            const std::string &path, Id budget) {
     std::vector<std::vector<Id>> rows(keys.size());
     for (Key k : keys) {
         if (k != 0) {
@@ -82,7 +87,8 @@ void by_row(const std::vector<Key> &keys, const std::string &source, const std::
         }
     }
     std::vector<Row> descriptors(keys.size());
-    // Slot zero serves all empty rows. Trial numbers avoid clearing the scratch array.
+    // Slot zero serves all empty rows. Trial numbers avoid clearing the scratch
+    // array.
     std::vector<Id> seen(1U << bits);
     Id slots = 1, trials = 0, expanded = 0, max_capacity = 0;
     for (Id left = 0; left < rows.size(); ++left) {
@@ -98,9 +104,10 @@ void by_row(const std::vector<Key> &keys, const std::string &source, const std::
             const Id shift = capacity == 1 ? 0 : std::countl_zero(capacity - 1);
             bool found = false;
             for (Id attempt = 0; attempt < budget; ++attempt) {
-                const Id mul = capacity == 1             ? 0
-                               : capacity == seen.size() ? 1U << (32 - bits)
-                                                         : step * (2 * attempt + 1);
+                const Id mul = capacity == 1 ? 0
+                               : capacity == seen.size()
+                                   ? 1U << (32 - bits)
+                                   : step * (2 * attempt + 1);
                 ++trials;
                 bool ok = true;
                 for (auto r : row) {
@@ -130,13 +137,15 @@ void by_row(const std::vector<Key> &keys, const std::string &source, const std::
         }
     }
     save(source, path, 5, descriptors);
-    std::cout << "row " << budget << " trials " << trials << " expanded " << expanded << " largest "
-              << max_capacity << " slots " << slots << " bytes " << 8 * (slots + keys.size()) << '\n';
+    std::cout << "row " << budget << " trials " << trials << " expanded "
+              << expanded << " largest " << max_capacity << " slots " << slots
+              << " bytes " << 8 * (slots + keys.size()) << '\n';
 }
 
 Key mix(Key k) { return (k ^ (k >> 17)) * 0x9e3779b97f4a7c15ULL; }
 
-void by_bucket(const std::vector<Key> &keys, const std::string &source, const std::string &path, bool compact) {
+void by_bucket(const std::vector<Key> &keys, const std::string &source,
+               const std::string &path, bool compact) {
     constexpr Id factor = 4;
     if (keys.size() < factor) {
         throw std::runtime_error("Vocabulary too small");
@@ -152,10 +161,12 @@ void by_bucket(const std::vector<Key> &keys, const std::string &source, const st
         }
     }
     std::vector<unsigned char> codes(count);
-    std::vector<Id> order(count), seeds(count), used(capacity), scratch(capacity);
+    std::vector<Id> order(count), seeds(count), used(capacity),
+        scratch(capacity);
     std::iota(order.begin(), order.end(), 0u);
-    std::stable_sort(order.begin(), order.end(),
-                     [&](auto a, auto b) { return buckets[a].size() > buckets[b].size(); });
+    std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) {
+        return buckets[a].size() > buckets[b].size();
+    });
     Id trials = 0, worst = 0;
     for (Id bucket : order) {
         const auto &group = buckets[bucket];
@@ -197,8 +208,9 @@ void by_bucket(const std::vector<Key> &keys, const std::string &source, const st
     } else {
         save(source, path, 6, seeds);
     }
-    std::cout << "bucket " << factor << " trials " << trials << " worst " << worst << " slots " << capacity
-              << " bytes " << 8 * capacity + (compact ? 1 : 4) * count << '\n';
+    std::cout << "bucket " << factor << " trials " << trials << " worst "
+              << worst << " slots " << capacity << " bytes "
+              << 8 * capacity + (compact ? 1 : 4) * count << '\n';
 }
 } // namespace
 
@@ -207,7 +219,8 @@ int main(int argc, char **argv) try {
         std::cerr << "Usage: perfect_hash INPUT {row|bucket|byte} OUTPUT\n";
         return 2;
     }
-    if (std::filesystem::exists(argv[3]) && std::filesystem::equivalent(argv[1], argv[3])) {
+    if (std::filesystem::exists(argv[3]) &&
+        std::filesystem::equivalent(argv[1], argv[3])) {
         throw std::runtime_error("Use a separate output file");
     }
     const auto keys = read_keys(argv[1]);
@@ -221,7 +234,9 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("Unknown layout");
     }
     std::cout << "ms "
-              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+              << std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - start)
+                     .count()
               << '\n';
 } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

@@ -1,11 +1,12 @@
 #pragma once
-#include <tiktokencxx/tiktokencxx.hpp>
 #include <stdexcept>
+#include <tiktokencxx/tiktokencxx.hpp>
 
 // Original exhaustive merge algorithm, kept independent for differential tests.
 namespace reference {
 using tiktokencxx::Rank;
-inline std::vector<Rank> encode(const tiktokencxx::Ranks& ranks, std::string_view piece) {
+inline std::vector<Rank> encode(const tiktokencxx::Ranks &ranks,
+                                std::string_view piece) {
     if (const auto found = ranks.find(piece); found != ranks.end()) {
         return {found->second};
     }
@@ -21,10 +22,12 @@ inline std::vector<Rank> encode(const tiktokencxx::Ranks& ranks, std::string_vie
         auto best = parts.end();
         auto lowest = ranks.end();
         for (auto it = parts.begin(); it + 1 != parts.end(); ++it) {
-            const auto pair = std::string_view(it->data(), it->size() + (it + 1)->size());
+            const auto pair =
+                std::string_view(it->data(), it->size() + (it + 1)->size());
             const auto match = ranks.find(pair);
             // Strict comparison keeps the leftmost pair on ties.
-            if (match != ranks.end() && (lowest == ranks.end() || match->second < lowest->second)) {
+            if (match != ranks.end() &&
+                (lowest == ranks.end() || match->second < lowest->second)) {
                 best = it;
                 lowest = match;
             }
@@ -48,4 +51,4 @@ inline std::vector<Rank> encode(const tiktokencxx::Ranks& ranks, std::string_vie
     return tokens;
 }
 
-}
+} // namespace reference

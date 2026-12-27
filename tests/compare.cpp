@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 namespace {
-std::string read_bytes(std::istream& input) {
+std::string read_bytes(std::istream &input) {
     std::size_t size{};
     input >> size;
     if (input.get() != ' ') {
@@ -17,23 +17,24 @@ std::string read_bytes(std::istream& input) {
     input.read(text.data(), static_cast<std::streamsize>(size));
     return text;
 }
-}
+} // namespace
 
 // Read length-prefixed binary cases from compare.py, including NUL and CRLF.
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
     if (argc != 4 && argc != 5) {
         return 2;
     }
     try {
-        std::array<char*, 5> args{};
+        std::array<char *, 5> args{};
         std::copy_n(argv, argc, args.begin());
-        const auto encoding = args[4] ? tiktokencxx::get_encoding(args[1], args[2], args[4])
-                                      : tiktokencxx::get_encoding(args[1], args[2]);
+        const auto encoding =
+            args[4] ? tiktokencxx::get_encoding(args[1], args[2], args[4])
+                    : tiktokencxx::get_encoding(args[1], args[2]);
         if (args[4]) {
             try {
                 static_cast<void>(encoding.encode("<|user|>"));
                 return 1;
-            } catch (const std::invalid_argument&) {
+            } catch (const std::invalid_argument &) {
                 // Registered markers need explicit permission.
             }
             if (encoding.encode("<|user|>", {.allowed = {"<|user|>"}}) !=
@@ -51,7 +52,8 @@ int main(int argc, char** argv) {
             const auto piece = read_bytes(input);
             const auto decoded = read_bytes(input);
             const std::vector ids{rank};
-            if (encoding.encode_single_piece(piece) != ids || encoding.decode_bytes(ids) != piece ||
+            if (encoding.encode_single_piece(piece) != ids ||
+                encoding.decode_bytes(ids) != piece ||
                 encoding.decode(ids) != decoded) {
                 std::cerr << args[1] << " mismatch at rank " << rank << '\n';
                 return 1;
@@ -65,16 +67,19 @@ int main(int argc, char** argv) {
             std::size_t n{};
             input >> n;
             std::vector<tiktokencxx::Rank> expected(n);
-            for (auto& id : expected) {
+            for (auto &id : expected) {
                 input >> id;
             }
             const auto bytes = read_bytes(input);
             const auto decoded = read_bytes(input);
-            const auto actual = mode == 'o' ? encoding.encode_ordinary(text)
-                                            : encoding.encode(text, {.allow_all = true});
-            if (actual != expected || encoding.decode_bytes(expected) != bytes ||
+            const auto actual =
+                mode == 'o' ? encoding.encode_ordinary(text)
+                            : encoding.encode(text, {.allow_all = true});
+            if (actual != expected ||
+                encoding.decode_bytes(expected) != bytes ||
                 encoding.decode(expected) != decoded) {
-                std::cerr << args[1] << " mismatch in case " << i << "\nExpected ";
+                std::cerr << args[1] << " mismatch in case " << i
+                          << "\nExpected ";
                 for (auto id : expected) {
                     std::cerr << id << ' ';
                 }
@@ -86,7 +91,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
-    } catch (const std::exception& error) {
+    } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;
     }

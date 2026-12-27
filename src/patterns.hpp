@@ -16,4 +16,4 @@ inline constexpr std::string_view o200k =
     R"(\s*[\r\n]+|)"
     R"(\s+(?!\S)|)"
     R"(\s+)";
-}
+} // namespace tiktokencxx::detail
