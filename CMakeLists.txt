@@ -3,7 +3,7 @@
 # ============================================================
 
 cmake_minimum_required(VERSION 3.28)
-project(tiktokencxx VERSION 0.1.0 DESCRIPTION "Byte pair encoding for C++20" LANGUAGES CXX)
+project(tiktokencxx VERSION 0.2.0 DESCRIPTION "Byte pair encoding for C++20" LANGUAGES CXX)
 
 include(GNUInstallDirs)
 

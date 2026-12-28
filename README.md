@@ -145,17 +145,20 @@ The installer copies available originals and CMake-generated binaries to
 explicitly. The runtime fallback path is fixed at configure time.
 
 Configure your application with `-DCMAKE_PREFIX_PATH="$HOME/.local/sdk"`.
+The package uses CMake's `SameMinorVersion` policy. When upgrading from 0.1.x,
+change the version in `find_package` from `0.1` to `0.2`.
+
 For `#include <tiktokencxx/tiktokencxx.hpp>`, link the static library.
 
 ```cmake
-find_package(tiktokencxx 0.1 CONFIG REQUIRED)
+find_package(tiktokencxx 0.2 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE tiktokencxx::tiktokencxx)
 ```
 
 For `import tiktokencxx;`, request the module component in CMake 3.28 or newer.
 
 ```cmake
-find_package(tiktokencxx 0.1 CONFIG REQUIRED COMPONENTS module)
+find_package(tiktokencxx 0.2 CONFIG REQUIRED COMPONENTS module)
 target_link_libraries(app PRIVATE tiktokencxx::tiktokencxx_module)
 ```
 
