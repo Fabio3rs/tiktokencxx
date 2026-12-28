@@ -1227,3 +1227,45 @@ The table shows median MB/s and round wins.
 Both compilers ran the first eight rounds. Clang O200K changed from −1.48%
 in that series to +2.87% in 12 additional Clang rounds. The table includes
 both series. Clang GPT-2 showed a small difference with no consistent winner.
+
+## Batch thread scaling
+
+`tiktokencxx_batch_bench` measures `encode_ordinary_batch` and `decode_batch`
+at powers of two up to the hardware concurrency. It splits the text at line
+endings into documents of at least the given size and checks every result
+against serial encoding and the original bytes. Each value is the median of
+five rounds and includes starting threads and allocating results. Checking
+and disposal fall outside the interval.
+
+```sh
+cmake --build build/bench --target tiktokencxx_batch_bench
+build/bench/tiktokencxx_batch_bench cl100k_base build/vocab \
+  build/profiling/data/test.txt 1000000
+```
+
+Ryzen 9 5900X (12 cores, 24 threads), Clang 23.1.2 Release without PGO, the
+100,020,764-byte sample and no CPU affinity, on a desktop with light
+background load. Values are MB/s of text.
+
+| Threads | CL100K encode | CL100K decode | O200K encode | O200K decode |
+|---:|---:|---:|---:|---:|
+| 1 | 129.7 | 282.9 | 123.5 | 280.3 |
+| 2 | 252.4 | 600.9 | 240.6 | 590.3 |
+| 4 | 513.6 | 1,141.8 | 488.5 | 1,117.3 |
+| 8 | 977.1 | 2,143.9 | 915.8 | 2,110.8 |
+| 16 | 1,423.7 | 3,315.5 | 1,326.4 | 3,247.1 |
+| 24 | 1,585.8 | 3,639.7 | 1,494.7 | 3,583.1 |
+
+Encoding with eight threads ran 7.5 and 7.4 times as fast as with one. Beyond
+the 12 physical cores, SMT adds less. With 45,475 documents of about 2 KB,
+CL100K encoding went from 115.3 to 1,491.5 MB/s. Those documents fall below
+the 16 KiB minimum of the piece cache.
+
+Python tiktoken 0.14.0 `encode_ordinary_batch` on the first 50 MB of the
+sample reached about 100 MB/s for CL100K and 142 MB/s for O200K with 12
+threads, the best of 1, 8, 12 and 24 for O200K. Two rounds per setting on a
+different input size make this an approximate reference.
+
+A batch starts one thread per 16 KiB of input at most. On 1,000-byte documents
+totaling 64,000 and 256,000 bytes, CL100K encoding with eight threads reached
+255.5 and 513.9 MB/s, compared with 112.3 and 123.0 MB/s on one.

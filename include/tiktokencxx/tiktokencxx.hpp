@@ -26,6 +26,7 @@ struct SpecialTokens {
 
 enum class DecodeErrors { replace, strict };
 
+// Const methods may run concurrently on the same instance.
 class Encoding {
   public:
     explicit Encoding(Ranks ranks);
@@ -42,6 +43,22 @@ class Encoding {
     [[nodiscard]] std::string
     decode(std::span<const Rank> tokens,
            DecodeErrors errors = DecodeErrors::replace) const;
+
+    // Process independent inputs in parallel and return results in input order.
+    // num_threads is an upper limit that includes the calling thread. Zero
+    // selects the hardware concurrency. If inputs fail, the exception of the
+    // first one in input order is rethrown.
+    [[nodiscard]] std::vector<std::vector<Rank>>
+    encode_ordinary_batch(std::span<const std::string_view> texts,
+                          unsigned num_threads = 0) const;
+    [[nodiscard]] std::vector<std::vector<Rank>>
+    encode_batch(std::span<const std::string_view> texts,
+                 const SpecialTokens &policy = {},
+                 unsigned num_threads = 0) const;
+    [[nodiscard]] std::vector<std::string>
+    decode_batch(std::span<const std::vector<Rank>> tokens,
+                 DecodeErrors errors = DecodeErrors::replace,
+                 unsigned num_threads = 0) const;
 
   private:
     struct Rules;

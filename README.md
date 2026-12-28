@@ -173,9 +173,12 @@ pkg-config --variable=cxx_module_tiktokencxx tiktokencxx
 |---|---|
 | `encode(text)` | Requires valid UTF-8. Rejects known special markers by default. |
 | `encode_ordinary(text)` | Requires valid UTF-8. Treats every marker as ordinary text. |
+| `encode_ordinary_batch(texts, num_threads)` | Runs `encode_ordinary` on independent texts in parallel. |
+| `encode_batch(texts, policy, num_threads)` | Runs `encode` on independent texts in parallel with one policy. |
 | `encode_single_piece(bytes)` | Runs BPE on one pre-segmented byte sequence. |
 | `decode_bytes(ids)` | Concatenates the exact token bytes. |
 | `decode(ids)` | Replaces invalid UTF-8 with U+FFFD. Pass `tiktokencxx::DecodeErrors::strict` to throw `std::invalid_argument` instead. |
+| `decode_batch(ids, errors, num_threads)` | Runs `decode` on independent ID sequences in parallel. |
 
 Both decoders throw `std::out_of_range` for unknown IDs. For a custom
 `Encoding(Ranks)`, supply your own segmentation and use `encode_single_piece`
@@ -185,6 +188,26 @@ Use `{.allowed = {"<|endoftext|>"}}` to allow specific markers. An explicit
 `SpecialTokens::disallowed` set replaces the default rejection policy and
 takes precedence over permissions. For arbitrary user input, use `encode_ordinary`
 when markers should remain literal text.
+
+### Encode in parallel
+
+An `Encoding` can be shared. Its const methods may run concurrently on the
+same instance. The batch methods distribute independent inputs across threads
+and return results in input order.
+
+```cpp
+const std::vector<std::string> documents{"hello world", "goodbye world"};
+const std::vector<std::string_view> texts(documents.begin(), documents.end());
+const auto batch = enc.encode_ordinary_batch(texts);    // Every hardware thread
+const auto limited = enc.encode_ordinary_batch(texts, 4); // At most four threads
+const auto decoded = enc.decode_batch(batch);
+```
+
+`num_threads` is an upper limit that includes the calling thread. Zero, the
+default, selects the hardware concurrency. Each thread needs about 16 KiB of
+input, so small batches use fewer threads. Threads start and end within each
+call. If inputs fail, the batch throws the exception of the first one in input
+order and returns no results. A single text always runs on one thread.
 
 ### Register custom markers
 
@@ -273,7 +296,8 @@ unavailable.
 See the [tokenization and validation guide](docs/tokenization.md) for the
 algorithm, binary layouts, and optimization proposals. The
 [benchmark report](benchmarks/README.md) explains how to reproduce the
-enwik9 comparison and interpret the measurements.
+enwik9 comparison, measure [thread scaling](benchmarks/README.md#batch-thread-scaling)
+and interpret the measurements.
 
 ## License
 

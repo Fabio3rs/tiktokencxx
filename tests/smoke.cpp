@@ -24,7 +24,9 @@ int main() {
     }
     const auto tokens = encoding.encode_single_piece("abc");
     return tokens == std::vector<tiktokencxx::Rank>{0, 3} &&
-                   encoding.decode_bytes(tokens) == "abc"
+                   encoding.decode_bytes(tokens) == "abc" &&
+                   encoding.decode_batch(std::vector{tokens, tokens}) ==
+                       std::vector<std::string>{"abc", "abc"}
                ? 0
                : 1;
 }

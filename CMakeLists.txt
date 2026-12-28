@@ -16,7 +16,7 @@ option(TIKTOKENCXX_SSE2 "Filter vocabulary candidates when the target supports S
 option(TIKTOKENCXX_PIECE_CACHE "Cache short BPE results within large inputs" ON)
 option(TIKTOKENCXX_ASCII "Scan unambiguous ASCII words and numbers directly" ON)
 option(TIKTOKENCXX_PCRE2_JIT "Use PCRE2 JIT when available" ON)
-option(TIKTOKENCXX_BUILD_BENCHMARK "Build the ordinary encoding benchmark" OFF)
+option(TIKTOKENCXX_BUILD_BENCHMARK "Build the encoding benchmarks" OFF)
 option(TIKTOKENCXX_INSTALL "Generate install and package rules" ${PROJECT_IS_TOP_LEVEL})
 
 # ============================================================
@@ -92,9 +92,10 @@ include(cmake/Vocabularies.cmake)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PCRE2_8 REQUIRED IMPORTED_TARGET libpcre2-8)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-add_library(tiktokencxx_lib STATIC src/bpe.cpp src/lib.cpp src/encoding.cpp src/vocabulary.cpp)
+find_package(Threads REQUIRED)
+add_library(tiktokencxx_lib STATIC src/batch.cpp src/bpe.cpp src/lib.cpp src/encoding.cpp src/vocabulary.cpp)
 target_include_directories(tiktokencxx_lib PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(tiktokencxx_lib PRIVATE PkgConfig::PCRE2_8 OpenSSL::Crypto)
+target_link_libraries(tiktokencxx_lib PRIVATE PkgConfig::PCRE2_8 OpenSSL::Crypto Threads::Threads)
 target_compile_definitions(tiktokencxx_lib PRIVATE
     TIKTOKENCXX_SSE2=$<BOOL:${TIKTOKENCXX_SSE2}>
     TIKTOKENCXX_PIECE_CACHE=$<BOOL:${TIKTOKENCXX_PIECE_CACHE}>
@@ -136,6 +137,8 @@ if(TIKTOKENCXX_BUILD_BENCHMARK)
     add_executable(tiktokencxx_cache_sim benchmarks/cache_sim.cpp)
     add_executable(tiktokencxx_bench benchmarks/enwik.cpp)
     target_link_libraries(tiktokencxx_bench PRIVATE tiktokencxx_lib)
+    add_executable(tiktokencxx_batch_bench benchmarks/batch.cpp)
+    target_link_libraries(tiktokencxx_batch_bench PRIVATE tiktokencxx_lib)
 endif()
 
 if(ENABLE_TESTS)

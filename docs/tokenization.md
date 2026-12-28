@@ -72,6 +72,11 @@ entry. On input `abc`, the first merge produces `a` and `bc`. The original
 `ab` candidate is now stale. For `aaa` with only `aa` available as a merge,
 the two candidate ranks tie, so the result is `aa` followed by `a`.
 
+Batch methods in `src/batch.cpp` run the same steps on independent inputs.
+Threads claim small blocks of consecutive inputs from an atomic counter and
+write to preallocated results. The vocabulary index and compiled pattern are
+shared and immutable. PCRE2 match data and the piece cache belong to each call.
+
 ### Ordered pattern alternatives
 
 At each offset the first matching alternative wins. Matching restarts after

@@ -10,4 +10,5 @@ Description: @PROJECT_DESCRIPTION@
 Version: @PROJECT_VERSION@
 Requires.private: libpcre2-8 libcrypto
 Libs: -L"${libdir}" -ltiktokencxx
+Libs.private: @CMAKE_THREAD_LIBS_INIT@
 Cflags: -I"${includedir}"

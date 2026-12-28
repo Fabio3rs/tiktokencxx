@@ -47,7 +47,64 @@ TEST(EncodingTest, HandlesUtf8AcrossTokensAndMalformedSequences) {
                  std::invalid_argument);
 }
 
+TEST(BatchTest, DecodesInOrderAndReportsTheFirstError) {
+    const Encoding encoding({{"a", 0}, {"b", 1}, {"\xff", 2}});
+    std::vector<Tokens> batch;
+    std::vector<std::string> expected;
+    for (std::size_t i = 0; i < 2000; ++i) {
+        batch.emplace_back(i % 97, i % 2);
+        expected.emplace_back(i % 97, i % 2 ? 'b' : 'a');
+    }
+    const auto strict = tiktokencxx::DecodeErrors::strict;
+    for (const auto threads : {0U, 1U, 2U, 8U, 5000U}) {
+        EXPECT_EQ(encoding.decode_batch(batch, strict, threads), expected);
+        EXPECT_TRUE(encoding.decode_batch({}, strict, threads).empty());
+    }
+    // The error types identify which input was reported.
+    batch[700].push_back(2);
+    batch[701].push_back(9);
+    batch[1999].push_back(9);
+    for (int round = 0; round < 50; ++round) {
+        EXPECT_THROW(static_cast<void>(encoding.decode_batch(batch, strict, 8)),
+                     std::invalid_argument);
+    }
+    batch[699].push_back(9);
+    EXPECT_THROW(static_cast<void>(encoding.decode_batch(batch, strict, 8)),
+                 std::out_of_range);
+    EXPECT_THROW(static_cast<void>(encoding.encode_ordinary_batch(
+                     std::vector<std::string_view>{"a"})),
+                 std::logic_error);
+}
+
 #ifdef TEST_CL100K
+TEST(BatchTest, MatchesSerialEncodingForUnevenInputs) {
+    const auto encoding = tiktokencxx::get_encoding("cl100k_base", TEST_CL100K);
+    std::vector<std::string> storage;
+    for (std::size_t i = 0; i < 400; ++i) {
+        std::string text;
+        // Some inputs are long enough to use the per-call piece cache.
+        for (std::size_t j = 0; j < (i % 50 == 0 ? 3000 : i % 7); ++j) {
+            text += "tokenização " + std::to_string(i * j) + " xyzzy\n";
+        }
+        storage.push_back(text + (i % 3 == 0 ? "<|endoftext|>" : ""));
+    }
+    const std::vector<std::string_view> texts(storage.begin(), storage.end());
+    const tiktokencxx::SpecialTokens policy{.allow_all = true};
+    std::vector<Tokens> ordinary;
+    std::vector<Tokens> special;
+    for (const auto text : texts) {
+        ordinary.push_back(encoding.encode_ordinary(text));
+        special.push_back(encoding.encode(text, policy));
+    }
+    for (const auto threads : {0U, 1U, 3U, 16U}) {
+        EXPECT_EQ(encoding.encode_ordinary_batch(texts, threads), ordinary);
+        EXPECT_EQ(encoding.encode_batch(texts, policy, threads), special);
+    }
+    EXPECT_EQ(encoding.decode_batch(special), storage);
+    EXPECT_THROW(static_cast<void>(encoding.encode_batch(texts)),
+                 std::invalid_argument);
+}
+
 TEST(EncodingTest, Cl100kOriginalVocabulary) {
     const auto encoding = tiktokencxx::get_encoding("cl100k_base", TEST_CL100K);
     // Each pair shares a packed short key. Length must distinguish hits and
